@@ -1,0 +1,21 @@
+def _on_accept(self):
+        from models.database import record_transaction
+        data = self.get_data()
+        record_transaction(
+            self.product["id"], self.product["name"], self.product.get("model", ""),
+            self.trans_type, data["quantity"], data["price"],
+            "admin",
+            data.get("customer_name", ""), data.get("customer_address", ""),
+            data.get("customer_phone", ""), data.get("payment_status", ""),
+            data.get("paid_amount", 0), data.get("sale_no", "")
+        )
+        from PyQt6.QtWidgets import QMessageBox
+        if self.trans_type == "sell":
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            dlg = QPrintDialog(printer)
+            if dlg.exec() == QPrintDialog.DialogCode.Accepted:
+                try:
+                    self._print_lines(printer, self._build_print_lines(data))
+                    QMessageBox.information(self, "完成", "销货已完成，打印已发送！")
+                except Exception as e:
+  

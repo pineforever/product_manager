@@ -1,0 +1,1385 @@
+import os
+from datetime import datetime
+from PyQt6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QLabel, QLineEdit, QTextEdit,
+    QPushButton, QMessageBox, QSpinBox, QDoubleSpinBox,
+    QComboBox, QFileDialog, QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+    QInputDialog, QWidget, QCheckBox
+)
+from PyQt6.QtCore import Qt, pyqtSlot
+from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize
+from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
+
+
+# ============================================================
+# 商品新增/编辑弹窗
+# ============================================================
+class ProductDialog(QDialog):
+    def __init__(self, product=None, is_admin=True):
+        super().__init__()
+        self.product = product
+        self.is_admin = is_admin
+        self.image_path = product.get("image_path", "") if product else ""
+        self.init_ui()
+        if product:
+            self.load_data()
+
+    def init_ui(self):
+        self.setWindowTitle("编辑商品" if self.product else "新增商品")
+        self.setFixedSize(520, 580)
+        self.setModal(True)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+
+        self.name_input   = self._row(grid, "名称 *:", 0, QLineEdit(placeholderText="商品名称"))
+        self.model_input  = self._row(grid, "型号:", 1, QLineEdit(placeholderText="型号"))
+        self.location_input = self._row(grid, "所在位置:", 2, QLineEdit(placeholderText="存放位置"))
+        self.stock_spin   = self._spin(grid, "库存 *:", 3, 0, 999999)
+        self.price_spin   = self._dspin(grid, "单价 *:", 4, 0, 99999999)
+
+        # 进价（仅管理员可见）
+        self.cost_spin = self._dspin(grid, "进价:", 5, 0, 99999999)
+        self.cost_spin.setVisible(self.is_admin)
+        grid.itemAtPosition(5, 0).widget().setVisible(self.is_admin)
+        if not self.is_admin:
+            self.cost_spin.setEnabled(False)
+            self.cost_spin.setStyleSheet("background:#f0f0f0; color:#999;")
+
+        # 供货商信息（仅管理员可见）
+        self.supplier_input = self._row(grid, "供货商:", 6, QLineEdit(placeholderText="供货商名称"))
+        self.supplier_input.setVisible(self.is_admin)
+        grid.itemAtPosition(6, 0).widget().setVisible(self.is_admin)
+
+        self.supplier_phone_input = self._row(grid, "供货商电话:", 7, QLineEdit(placeholderText="供货商电话"))
+        self.supplier_phone_input.setVisible(self.is_admin)
+        grid.itemAtPosition(7, 0).widget().setVisible(self.is_admin)
+
+        layout.addLayout(grid)
+
+        # 图片上传行
+        img_row = QHBoxLayout()
+        img_lbl = QLabel("商品图片:")
+        img_lbl.setFixedWidth(90)
+        img_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.img_path_input = QLineEdit()
+        self.img_path_input.setPlaceholderText("点击选择图片...")
+        self.img_path_input.setReadOnly(True)
+        self.img_path_input.setText(self.image_path)
+        self.img_preview = QLabel("无图片")
+        self.img_preview.setFixedSize(80, 80)
+        self.img_preview.setStyleSheet("border:1px solid #ccc; background:#f5f5f5; color:#999; font-size:11px;")
+        self.img_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self.image_path and os.path.exists(self.image_path):
+            pix = QPixmap(self.image_path).scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.img_preview.setPixmap(pix)
+            self.img_preview.setText("")
+            self.img_preview.setStyleSheet("border:1px solid #ccc;")
+        browse_btn = QPushButton("选择图片")
+        browse_btn.setFixedWidth(80)
+        browse_btn.clicked.connect(self.browse_image)
+        img_row.addWidget(img_lbl)
+        img_row.addWidget(self.img_path_input)
+        img_row.addWidget(QLabel("预览:"))
+        img_row.addWidget(self.img_preview)
+        img_row.addWidget(browse_btn)
+        layout.addLayout(img_row)
+
+        # 备注
+        remark_row = QHBoxLayout()
+        remark_lbl = QLabel("备注:")
+        remark_lbl.setFixedWidth(90)
+        remark_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        self.remark_input = QTextEdit()
+        self.remark_input.setPlaceholderText("备注（可选）")
+        self.remark_input.setFixedHeight(60)
+        remark_row.addWidget(remark_lbl)
+        remark_row.addWidget(self.remark_input)
+        layout.addLayout(remark_row)
+
+        # 按钮
+        btns = QHBoxLayout()
+        btns.addStretch()
+        save_btn = QPushButton("保存")
+        save_btn.setFixedSize(90, 34)
+        save_btn.clicked.connect(self.validate)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setFixedSize(90, 34)
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(save_btn)
+        btns.addWidget(cancel_btn)
+        layout.addLayout(btns)
+
+        self.setLayout(layout)
+
+    def _row(self, grid, label, row, widget):
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFixedWidth(90)
+        grid.addWidget(lbl, row, 0)
+        grid.addWidget(widget, row, 1)
+        return widget
+
+    def _spin(self, grid, label, row, mn, mx):
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFixedWidth(90)
+        s = QSpinBox()
+        s.setRange(mn, mx)
+        s.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        grid.addWidget(lbl, row, 0)
+        grid.addWidget(s, row, 1)
+        return s
+
+    def _dspin(self, grid, label, row, mn, mx):
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFixedWidth(90)
+        s = QDoubleSpinBox()
+        s.setRange(mn, mx)
+        s.setDecimals(2)
+        s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        grid.addWidget(lbl, row, 0)
+        grid.addWidget(s, row, 1)
+        return s
+
+    def browse_image(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择商品图片", "", "图片文件 (*.png *.jpg *.jpeg *.bmp *.gif)")
+        if path:
+            self.image_path = path
+            self.img_path_input.setText(path)
+            pix = QPixmap(path).scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.img_preview.setPixmap(pix)
+            self.img_preview.setText("")
+            self.img_preview.setStyleSheet("border:1px solid #ccc;")
+
+    def load_data(self):
+        self.name_input.setText(self.product.get("name", ""))
+        self.model_input.setText(self.product.get("model", ""))
+        self.location_input.setText(self.product.get("location", ""))
+        self.stock_spin.setValue(self.product.get("stock", 0))
+        self.price_spin.setValue(self.product.get("price", 0))
+        self.cost_spin.setValue(self.product.get("cost", 0))
+        self.supplier_input.setText(self.product.get("supplier", ""))
+        self.supplier_phone_input.setText(self.product.get("supplier_phone", ""))
+        self.remark_input.setText(self.product.get("remark", ""))
+        img = self.product.get("image_path", "")
+        if img and os.path.exists(img):
+            self.image_path = img
+            self.img_path_input.setText(img)
+            pix = QPixmap(img).scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.img_preview.setPixmap(pix)
+            self.img_preview.setText("")
+
+    def validate(self):
+        if not self.name_input.text().strip():
+            QMessageBox.warning(self, "提示", "请输入商品名称")
+            return
+        self.accept()
+
+    def get_data(self):
+        return {
+            "name":           self.name_input.text().strip(),
+            "model":          self.model_input.text().strip(),
+            "location":       self.location_input.text().strip(),
+            "stock":          self.stock_spin.value(),
+            "price":          self.price_spin.value(),
+            "cost":           self.cost_spin.value() if self.is_admin else (self.product["cost"] if self.product else 0),
+            "supplier":       self.supplier_input.text().strip() if self.is_admin else "",
+            "supplier_phone": self.supplier_phone_input.text().strip() if self.is_admin else "",
+            "image_path":     self.image_path,
+            "remark":         self.remark_input.toPlainText().strip(),
+        }
+
+
+# ============================================================
+# 进货/销货弹窗
+# ============================================================
+class TransDialog(QDialog):
+    def __init__(self, product, trans_type):
+        super().__init__()
+        self.product = product
+        self.trans_type = trans_type
+        self.sale_no = ""
+        self.init_ui()
+
+    def init_ui(self):
+        title = "进货" if self.trans_type == "buy" else "销货"
+        self.setWindowTitle(f"商品{title}")
+        self.setFixedSize(480, self.trans_type == "sell" and 500 or 320)
+        self.setModal(True)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(12)
+
+        # 商品基本信息
+        info = QLabel(f"商品: {self.product['name']}  型号: {self.product['model']}")
+        info.setStyleSheet("color:#34495e; font-size:13px; padding:4px;")
+        layout.addWidget(info)
+
+        # 单价/数量/总金额
+        g = QGridLayout()
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(8)
+
+        lbl_price = QLabel("单价:")
+        lbl_price.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl_price.setFixedWidth(80)
+        self.price_val = QLabel(f"¥{self.product['price']:.2f}")
+        self.price_val.setStyleSheet("font-size:18px; font-weight:bold; color:#27ae60;")
+        g.addWidget(lbl_price, 0, 0)
+        g.addWidget(self.price_val, 0, 1)
+
+        lbl_qty = QLabel("数量:")
+        lbl_qty.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl_qty.setFixedWidth(80)
+        self.qty_spin = QSpinBox()
+        self.qty_spin.setRange(1, 999999)
+        self.qty_spin.setValue(1)
+        self.qty_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.qty_spin.setFixedWidth(140)
+        self.qty_spin.valueChanged.connect(self._update_total)
+        g.addWidget(lbl_qty, 1, 0)
+        g.addWidget(self.qty_spin, 1, 1)
+
+        lbl_total = QLabel("总金额:")
+        lbl_total.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl_total.setFixedWidth(80)
+        self.total_label = QLabel("¥0.00")
+        self.total_label.setStyleSheet("font-size:22px; font-weight:bold; color:#e74c3c;")
+        g.addWidget(lbl_total, 2, 0)
+        g.addWidget(self.total_label, 2, 1)
+        layout.addLayout(g)
+
+        # 销货附加：客户信息
+        if self.trans_type == "sell":
+            sep = QLabel()
+            sep.setText("<hr>")
+            layout.addWidget(sep)
+
+            cg = QGridLayout()
+            cg.setHorizontalSpacing(10)
+            cg.setVerticalSpacing(8)
+
+            self.cname_input   = self._cg_row(cg, "客户姓名:", 0, QLineEdit(placeholderText="客户姓名"))
+            self.caddr_input  = self._cg_row(cg, "客户住址:", 1, QLineEdit(placeholderText="客户住址"))
+            self.cphone_input = self._cg_row(cg, "客户电话:", 2, QLineEdit(placeholderText="客户电话"))
+
+            lbl_pay = QLabel("付款情况:")
+            lbl_pay.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            lbl_pay.setFixedWidth(80)
+            self.pay_combo = QComboBox()
+            self.pay_combo.addItems(["付全款", "未付款", "部分付款"])
+            self.pay_combo.setFixedWidth(200)
+            self.pay_combo.currentIndexChanged.connect(self._on_pay_changed)
+            cg.addWidget(lbl_pay, 3, 0)
+            cg.addWidget(self.pay_combo, 3, 1)
+
+            self.paid_lbl = QLabel("付款金额:")
+            self.paid_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.paid_lbl.setFixedWidth(80)
+            self.paid_lbl.setVisible(False)
+            self.paid_spin = QDoubleSpinBox()
+            self.paid_spin.setRange(0, 99999999)
+            self.paid_spin.setDecimals(2)
+            self.paid_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+            self.paid_spin.setFixedWidth(200)
+            self.paid_spin.setVisible(False)
+            cg.addWidget(self.paid_lbl, 4, 0)
+            cg.addWidget(self.paid_spin, 4, 1)
+
+            self.sale_no = f"ST{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            lbl_no = QLabel("销售编号:")
+            lbl_no.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            lbl_no.setFixedWidth(80)
+            self.sale_no_val = QLabel(self.sale_no)
+            self.sale_no_val.setStyleSheet("color:#2980b9; font-weight:bold; font-size:14px;")
+            cg.addWidget(lbl_no, 5, 0)
+            cg.addWidget(self.sale_no_val, 5, 1)
+
+            layout.addLayout(cg)
+
+        layout.addStretch()
+
+        # 按钮行
+        btns = QHBoxLayout()
+        btns.addStretch()
+        ok_btn = QPushButton("确定")
+        ok_btn.setFixedSize(80, 34)
+        ok_btn.clicked.connect(self._on_accept)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setFixedSize(80, 34)
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(ok_btn)
+        btns.addWidget(cancel_btn)
+        layout.addLayout(btns)
+
+        self.setLayout(layout)
+        self._update_total()
+
+    def _cg_row(self, grid, label, row, widget):
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFixedWidth(80)
+        grid.addWidget(lbl, row, 0)
+        grid.addWidget(widget, row, 1)
+        return widget
+
+    def _update_total(self):
+        self.total_label.setText(f"¥{self.qty_spin.value() * self.product['price']:.2f}")
+
+    def _on_pay_changed(self, idx):
+        is_partial = self.pay_combo.currentText() == "部分付款"
+        self.paid_lbl.setVisible(is_partial)
+        self.paid_spin.setVisible(is_partial)
+
+    def get_data(self):
+        payment_map = {"付全款": "付全款", "未付款": "未付款", "部分付款": "部分付款"}
+        return {
+            "quantity": self.qty_spin.value(),
+            "price": self.product["price"],
+            "customer_name": self.cname_input.text().strip() if hasattr(self, 'cname_input') else "",
+            "customer_address": self.caddr_input.text().strip() if hasattr(self, 'caddr_input') else "",
+            "customer_phone": self.cphone_input.text().strip() if hasattr(self, 'cphone_input') else "",
+            "payment_status": self.pay_combo.currentText() if hasattr(self, 'pay_combo') else "付全款",
+            "paid_amount": self.paid_spin.value() if hasattr(self, 'paid_spin') else 0,
+            "sale_no": self.sale_no,
+        }
+
+    def _on_accept(self):
+        from models.database import record_transaction
+        try:
+            data = self.get_data()
+            record_transaction(
+                self.product["id"], self.product["name"], self.product.get("model", ""),
+                self.trans_type, data["quantity"], data["price"],
+                "admin",
+                data.get("customer_name", ""), data.get("customer_address", ""),
+                data.get("customer_phone", ""), data.get("payment_status", ""),
+                data.get("paid_amount", 0), data.get("sale_no", "")
+            )
+        except Exception as e:
+            import traceback
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.critical(self, "数据库错误", "保存失败:\n" + str(e))
+            return
+        from PyQt6.QtWidgets import QMessageBox
+        if self.trans_type == "sell":
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            dlg = QPrintDialog(printer)
+            if dlg.exec() == QPrintDialog.DialogCode.Accepted:
+                try:
+                    self._print_lines(printer, self._build_print_lines(data))
+                    QMessageBox.information(self, "完成", "销货已完成，打印已发送！")
+                except Exception as e:
+                    import traceback
+                    QMessageBox.warning(self, "打印失败", "打印时出错:\n" + str(e))
+            else:
+                QMessageBox.information(self, "完成", "销货已保存，打印已取消。")
+        else:
+            QMessageBox.information(self, "完成", "进货已保存！")
+        self.accept()
+
+    def _build_print_lines(self, data):
+        total = data["quantity"] * data["price"]
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        rows = [
+            ("title", "【商品销货单】"),
+            ("sep", None),
+            # 第一行：客户 | 销售编号 | 电话
+            ("field2", ("客户", data.get("customer_name", "—"), "销售编号", data["sale_no"], "电话", data.get("customer_phone", "—"))),
+            # 第二行：地址 | 日期时间 | 摘要
+            ("field2", ("地址", data.get("customer_address", "—"), "日期时间", now_str, "摘要", "")),
+        ]
+        if data.get("payment_status") == "部分付款":
+            rows.append(("field2", (
+                "付款情况", data.get("payment_status", "—"),
+                "实付金额", f"¥{data.get('paid_amount', 0):.2f}",
+                "未付金额", f"¥{total - data.get('paid_amount', 0):.2f}"
+            )))
+        else:
+            rows.append(("field2", (
+                "付款情况", data.get("payment_status", "—"),
+                "合计", f"¥{total:.2f}",
+                "", ""
+            )))
+        rows += [
+            ("sep", None),
+            # 商品表格
+            ("table_hdr", ["商品名称", "型号", "单价", "合计", "付款情况"]),
+            ("table_row", [
+                self.product["name"],
+                self.product.get("model", "—"),
+                f"¥{data['price']:.2f}",
+                f"¥{total:.2f}",
+                data.get("payment_status", "—"),
+            ]),
+            ("sep", None),
+            ("thanks", "谢谢惠顾！"),
+        ]
+        return rows
+
+    def _print_lines(self, printer, lines):
+        painter = QPainter()
+        if not painter.begin(printer):
+            return
+
+        font_body = QFont("Microsoft YaHei", 9)
+        font_title = QFont("Microsoft YaHei", 14)
+        fm = painter.fontMetrics()
+        line_h = fm.descent() + fm.ascent() + 5
+        page_w = int(printer.pageRect(QPrinter.Unit.Point).width())
+        page_h = int(printer.pageRect(QPrinter.Unit.Point).height())
+        left = 80
+        right = 60
+        center_x = page_w / 2
+        total_content = page_w - left - right
+        col1_w = 90
+        col2_w = (total_content - col1_w) / 3
+
+        y = 0.0
+
+        def new_page():
+            nonlocal y
+            painter.end()
+            if not printer.newPage():
+                return False
+            y = 0.0
+            return True
+
+        # ── Logo ──
+        logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                "resources", "icons", "logo.png")
+        logo = QPixmap(logo_path)
+        if not logo.isNull():
+            max_logo_w = 180
+            scale = min(1.0, max_logo_w / logo.width())
+            logo_w = int(logo.width() * scale)
+            logo_h = int(logo.height() * scale)
+            logo_x = int((page_w - logo_w) / 2)
+            painter.drawPixmap(logo_x, 8, logo_w, logo_h, logo)
+            y = 10 + logo_h + line_h * 1.2
+        else:
+            y = 55.0
+
+        # ── Content lines ──
+        for kind, data in lines:
+            # Check if we need a new page before drawing this line
+            if y + line_h > page_h - 40:
+                if not new_page():
+                    return
+
+            if kind == "title":
+                painter.setFont(font_title)
+                fw = fm.horizontalAdvance(data)
+                x = int(center_x - fw / 2)
+                painter.drawText(x, int(y + fm.ascent()), data)
+                painter.setFont(font_body)
+                y += line_h * 1.8
+            elif kind == "sep":
+                painter.drawLine(left, int(y + 2), page_w - right, int(y + 2))
+                y += line_h / 2
+            elif kind == "field2":
+                pairs = [(data[i], data[i + 1]) for i in range(0, 6, 2)]
+                x_positions = [left + col1_w,
+                               left + col1_w + col2_w,
+                               left + col1_w + col2_w * 2]
+                for idx, (lbl, val) in enumerate(pairs):
+                    if not lbl and not val:
+                        continue
+                    x = int(x_positions[idx])
+                    painter.drawText(x, int(y + fm.ascent()), lbl + ": " + str(val))
+                y += line_h
+            elif kind == "table_hdr":
+                painter.drawLine(left, int(y + 2), page_w - right, int(y + 2))
+                y += 3
+                cols = [("商品名称", 0.35), ("型号", 0.20),
+                        ("单价", 0.15), ("合计", 0.15), ("付款情况", 0.20)]
+                tbl_w = page_w - left - right
+                x = left + 4
+                for col_name, col_ratio in cols:
+                    cw = int(tbl_w * col_ratio)
+                    painter.drawText(x, int(y + fm.ascent()), col_name)
+                    x += cw
+                y += line_h
+                painter.drawLine(left, int(y + 2), page_w - right, int(y + 2))
+                y += line_h / 2
+            elif kind == "table_row":
+                cols = [("商品名称", 0.35), ("型号", 0.20),
+                        ("单价", 0.15), ("合计", 0.15), ("付款情况", 0.20)]
+                tbl_w = page_w - left - right
+                x = left + 4
+                for idx, val in enumerate(data):
+                    col_name, col_ratio = cols[idx]
+                    cw = int(tbl_w * col_ratio)
+                    painter.drawText(x, int(y + fm.ascent()), str(val))
+                    x += cw
+                y += line_h
+            elif kind == "thanks":
+                y += line_h / 2
+                painter.drawLine(left, int(y + 2), page_w - right, int(y + 2))
+                y += line_h
+                fw = fm.horizontalAdvance(data)
+                x = int(center_x - fw / 2)
+                painter.drawText(x, int(y + fm.ascent()), data)
+                y += line_h
+
+        # ── Footer: phone + address (always on fresh page if needed) ──
+        footer_height = line_h * 4
+        if y + footer_height > page_h:
+            if not new_page():
+                return
+
+        y += line_h / 2
+        painter.drawLine(left, int(y + 2), page_w - right, int(y + 2))
+        y += line_h
+
+        phone_icon_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                       "resources", "icons", "tray_icon.png")
+        phone_icon = QPixmap(phone_icon_path)
+
+        if not phone_icon.isNull():
+            icon_h = int(line_h * 0.9)
+            icon_w = int(phone_icon.width() * icon_h / phone_icon.height())
+            painter.drawPixmap(int(left + 8), int(y + fm.ascent() - icon_h), icon_w, icon_h, phone_icon)
+            painter.drawText(int(left + 8 + icon_w + 6), int(y + fm.ascent()), "电话: 18697706599 / 13584206088")
+        else:
+            painter.drawText(int(left + 8), int(y + fm.ascent()), "电话: 18697706599 / 13584206088")
+        y += line_h
+
+        painter.drawText(int(left + 8), int(y + fm.ascent()),
+                         "一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖")
+        y += line_h
+
+        painter.drawText(int(left + 8), int(y + fm.ascent()),
+                         "二店: 河南省信阳市固始县五里村312国道边")
+
+        painter.end()
+
+class SellMultipleDialog(QDialog):
+    def __init__(self, products, is_admin, current_user, trans_type="sell"):
+        super().__init__()
+        self.products = products          # list (batch) or dict (single)
+        self.is_admin = is_admin
+        self.current_user = current_user
+        self.trans_type = trans_type
+        self.is_single = isinstance(products, dict)
+        self.selected = []
+        self.init_ui()
+
+    def init_ui(self):
+        title = "进货" if self.trans_type == "buy" else "销货"
+        self.setWindowTitle(title)
+        self.setFixedSize(600, self.is_single and 480 or 560)
+        self.setModal(True)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+
+        if self.is_single:
+            # ---------- Single product mode ----------
+            p = self.products
+            info = QLabel(f"商品: {p['name']}  型号: {p.get('model','—')}  库存: {p['stock']}  单价: ¥{p['price']:.2f}")
+            info.setStyleSheet("color:#34495e; font-size:13px; padding:4px; background:#ecf0f1;")
+            layout.addWidget(info)
+
+            g = QGridLayout()
+            g.setHorizontalSpacing(10)
+            g.addWidget(QLabel("销售数量:"), 0, 0)
+            self.qty_spin = QSpinBox()
+            self.qty_spin.setRange(1, 999999)
+            self.qty_spin.setValue(1)
+            self.qty_spin.valueChanged.connect(self._update_summary)
+            g.addWidget(self.qty_spin, 0, 1)
+            g.addWidget(QLabel("单价:"), 0, 2)
+            self.price_spin = QDoubleSpinBox()
+            self.price_spin.setRange(0, 99999999)
+            self.price_spin.setValue(p["price"])
+            self.price_spin.setDecimals(2)
+            g.addWidget(self.price_spin, 0, 3)
+            layout.addLayout(g)
+
+            self.total_lbl = QLabel("总金额: ¥0.00")
+            self.total_lbl.setStyleSheet("font-size:14px; font-weight:bold; color:#e74c3c;")
+            layout.addWidget(self.total_lbl)
+        else:
+            # ---------- Batch mode ----------
+            summary_txt = f"已选 {len(self.products)} 种商品"
+            layout.addWidget(QLabel(summary_txt))
+
+            self.table = QTableWidget()
+            self.table.setColumnCount(5)
+            self.table.setHorizontalHeaderLabels(["商品名称", "型号", "单价", "库存", "销售数量"])
+            self.table.setColumnWidth(0, 180)
+            self.table.setColumnWidth(1, 100)
+            self.table.setColumnWidth(2, 70)
+            self.table.setColumnWidth(3, 50)
+            self.table.setColumnWidth(4, 80)
+            self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            self.table.setRowCount(len(self.products))
+            for i, p in enumerate(self.products):
+                self.table.setItem(i, 0, QTableWidgetItem(p["name"]))
+                self.table.item(i, 0).setFlags(self.table.item(i, 0).flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(i, 1, QTableWidgetItem(p.get("model", "—")))
+                self.table.item(i, 1).setFlags(self.table.item(i, 1).flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(i, 2, QTableWidgetItem(f"¥{p['price']:.2f}"))
+                self.table.item(i, 2).setFlags(self.table.item(i, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
+                stock = p.get("stock", "")
+                self.table.setItem(i, 3, QTableWidgetItem(str(stock) if stock != "" else "—"))
+                self.table.item(i, 3).setFlags(self.table.item(i, 3).flags() & ~Qt.ItemFlag.ItemIsEditable)
+                spin = QSpinBox()
+                spin.setRange(0, 999999)
+                spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+                self.table.setCellWidget(i, 4, spin)
+            layout.addWidget(self.table)
+
+            self.summary = QLabel("已选 0 种，总数量 0，总金额 ¥0.00")
+            self.summary.setStyleSheet("font-size:13px; font-weight:bold; padding:4px;")
+            layout.addWidget(self.summary)
+
+            for i in range(len(self.products)):
+                spin = self.table.cellWidget(i, 4)
+                if spin:
+                    spin.valueChanged.connect(self._update_summary)
+
+        # ---------- Payment / Sale No (sell only) ----------
+        if self.trans_type == "sell":
+            self.sale_no = f"ST{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            pg = QGridLayout()
+            pg.setHorizontalSpacing(8)
+            pg.addWidget(QLabel("销售编号:"), 0, 0)
+            self.sale_no_val = QLabel(self.sale_no)
+            self.sale_no_val.setStyleSheet("color:#2980b9; font-weight:bold; font-size:13px;")
+            pg.addWidget(self.sale_no_val, 0, 1)
+            pg.addWidget(QLabel("付款情况:"), 0, 2)
+            self.pay_combo = QComboBox()
+            self.pay_combo.addItems(["付全款", "未付款", "部分付款"])
+            self.pay_combo.currentIndexChanged.connect(self._on_pay_changed)
+            pg.addWidget(self.pay_combo, 0, 3)
+            pg.addWidget(QLabel("实付金额:"), 1, 0)
+            self.paid_spin = QDoubleSpinBox()
+            self.paid_spin.setRange(0, 99999999)
+            self.paid_spin.setDecimals(2)
+            self.paid_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+            self.paid_spin.setVisible(False)
+            pg.addWidget(self.paid_spin, 1, 1)
+            pg.addWidget(QLabel("客户姓名:"), 2, 0)
+            self.cname_input = QLineEdit()
+            self.cname_input.setPlaceholderText("客户姓名")
+            pg.addWidget(self.cname_input, 2, 1)
+            pg.addWidget(QLabel("电话:"), 2, 2)
+            self.cphone_input = QLineEdit()
+            self.cphone_input.setPlaceholderText("电话")
+            pg.addWidget(self.cphone_input, 2, 3)
+            pg.addWidget(QLabel("地址:"), 3, 0)
+            self.caddr_input = QLineEdit()
+            self.caddr_input.setPlaceholderText("地址")
+            pg.addWidget(self.caddr_input, 3, 1, 1, 3)
+            layout.addLayout(pg)
+        else:
+            # ---------- Supplier info (buy only) ----------
+            pg = QGridLayout()
+            pg.addWidget(QLabel("供货商:"))
+            self.supplier_input = QLineEdit()
+            self.supplier_input.setPlaceholderText("供货商名称")
+            pg.addWidget(self.supplier_input, 0, 1)
+            pg.addWidget(QLabel("电话:"))
+            self.supplier_phone_input = QLineEdit()
+            self.supplier_phone_input.setPlaceholderText("电话")
+            pg.addWidget(self.supplier_phone_input, 0, 3)
+            layout.addLayout(pg)
+
+        # ---------- Buttons ----------
+        btns = QHBoxLayout()
+        btns.addStretch()
+        ok_btn = QPushButton("确定")
+        ok_btn.setFixedSize(80, 34)
+        ok_btn.clicked.connect(self._on_ok)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setFixedSize(80, 34)
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(ok_btn)
+        btns.addWidget(cancel_btn)
+        layout.addLayout(btns)
+
+        self.setLayout(layout)
+        self._update_summary()
+
+    def _update_summary(self):
+        if self.is_single:
+            qty = self.qty_spin.value()
+            price = self.price_spin.value()
+            total = qty * price
+            self.total_lbl.setText(f"总金额: ¥{total:,.2f}")
+        else:
+            total_qty = 0
+            total_amount = 0.0
+            for i, p in enumerate(self.products):
+                spin = self.table.cellWidget(i, 4)
+                if spin:
+                    qty = spin.value()
+                    if qty > 0:
+                        total_qty += qty
+                        total_amount += qty * p["price"]
+            count = sum(
+                1 for i in range(self.table.rowCount())
+                if self.table.cellWidget(i, 4) and self.table.cellWidget(i, 4).value() > 0
+            )
+            self.summary.setText(f"已选 {count} 种，总数量 {total_qty}，总金额 ¥{total_amount:,.2f}")
+
+    def _on_pay_changed(self, idx):
+        is_partial = self.pay_combo.currentText() == "部分付款"
+        self.paid_spin.setVisible(is_partial)
+
+    def _on_ok(self):
+        if self.is_single:
+            qty = self.qty_spin.value()
+            if qty <= 0:
+                QMessageBox.warning(self, "提示", "请输入销售数量")
+                return
+            p = self.products
+            if self.trans_type == "sell" and p["stock"] < qty:
+                QMessageBox.warning(self, "库存不足", f"「{p['name']}」库存仅剩{p['stock']}")
+                return
+            if self.trans_type == "sell" and not self.cname_input.text().strip():
+                QMessageBox.warning(self, "提示", "请输入客户姓名")
+                return
+            self.selected = [{"product": p, "quantity": qty, "price": self.price_spin.value()}]
+        else:
+            self.selected = []
+            for i, p in enumerate(self.products):
+                spin = self.table.cellWidget(i, 4)
+                qty = spin.value() if spin else 0
+                if qty > 0:
+                    if self.trans_type == "sell" and p["stock"] < qty:
+                        QMessageBox.warning(self, "库存不足", f"「{p['name']}」库存仅剩{p['stock']}")
+                        self.selected = []
+                        return
+                    self.selected.append({"product": p, "quantity": qty})
+            if not self.selected:
+                QMessageBox.warning(self, "提示", "请至少选择一种商品")
+                return
+            if self.trans_type == "sell" and not self.cname_input.text().strip():
+                QMessageBox.warning(self, "提示", "请输入客户姓名")
+                return
+        self.accept()
+
+    def get_selected(self):
+        return self.selected
+
+    def get_customer(self):
+        if self.trans_type == "sell":
+            return {
+                "name": self.cname_input.text().strip(),
+                "phone": self.cphone_input.text().strip(),
+                "address": self.caddr_input.text().strip(),
+                "payment_status": self.pay_combo.currentText(),
+                "paid_amount": self.paid_spin.value(),
+                "sale_no": self.sale_no,
+            }
+        else:
+            return {
+                "supplier": self.supplier_input.text().strip(),
+                "phone": self.supplier_phone_input.text().strip(),
+            }
+
+    # ----- Print -----
+    def _print_lines(self, printer, rows, footer_text=""):
+        painter = QPainter()
+        if not painter.begin(printer):
+            return
+        try:
+            page_rect = printer.pageRect(QPrinter.Unit.Point)
+            dpi = printer.resolution()
+            pt_to_px = dpi / 72.0
+
+            def to_px_x(x_pt):
+                return int(x_pt * pt_to_px)
+
+            def to_px_y(y_pt):
+                return int(y_pt * pt_to_px)
+
+            page_w = page_rect.width()
+            content_w = 490.0
+            left = (page_w - content_w) / 2.0
+            line_h = 26.0
+            y = 40.0
+
+            font = QFont("Microsoft YaHei", 9)
+            font_b = QFont("Microsoft YaHei", 10, QFont.Weight.Bold)
+            font_t = QFont("Microsoft YaHei", 15, QFont.Weight.Bold)
+            font_s = QFont("Microsoft YaHei", 8)
+
+            # 5-column table: 商品名称 | 型号 | 单价 | 数量 | 合计
+            col_w = [150.0, 110.0, 80.0, 60.0, 90.0]
+            total_w = sum(col_w)
+            tbl_left = (page_w - total_w) / 2.0
+
+            def center_text(txt, x, y, f):
+                painter.setFont(f)
+                fm = painter.fontMetrics()
+                painter.drawText(int(x), int(y + fm.ascent()), txt)
+
+            def draw_center(txt, y, f):
+                painter.setFont(f)
+                fm = painter.fontMetrics()
+                fw = fm.width(txt)
+                painter.drawText(int((page_w - fw) / 2.0), int(y + fm.ascent()), txt)
+
+            for kind, data in rows:
+                if kind == "title":
+                    draw_center(data, y, font_t)
+                    y += line_h * 2.0
+                elif kind == "field2":
+                    painter.setFont(font)
+                    fm = painter.fontMetrics()
+                    col_w3 = content_w / 3.0
+                    for i in range(3):
+                        lbl = data[i * 2]
+                        val = str(data[i * 2 + 1])
+                        painter.drawText(int(left + i * col_w3), int(y + fm.ascent()), lbl + ": " + val)
+                    y += line_h
+                elif kind == "sep":
+                    painter.drawLine(to_px_x(left), to_px_y(y),
+                                     to_px_x(left + content_w), to_px_y(y))
+                    y += line_h
+                elif kind == "th":
+                    fm = painter.fontMetrics(font_b)
+                    # Top border
+                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
+                                     to_px_x(tbl_left + total_w), to_px_y(y))
+                    y += 4
+                    x = tbl_left
+                    for hdr, cw in zip(data, col_w):
+                        painter.setFont(font_b)
+                        fm = painter.fontMetrics()
+                        fw = fm.width(hdr)
+                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), hdr)
+                        x += cw
+                    y += line_h
+                    # Header bottom line
+                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
+                                     to_px_x(tbl_left + total_w), to_px_y(y))
+                elif kind == "row":
+                    fm = painter.fontMetrics(font)
+                    # Left border
+                    painter.drawLine(to_px_x(tbl_left), to_px_y(y - fm.ascent() + 4),
+                                     to_px_x(tbl_left), to_px_y(y + line_h - fm.ascent()))
+                    x = tbl_left
+                    for txt, cw in zip(data, col_w):
+                        painter.setFont(font)
+                        fm = painter.fontMetrics()
+                        fw = fm.width(str(txt))
+                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), str(txt))
+                        x += cw
+                    # Right border
+                    painter.drawLine(to_px_x(tbl_left + total_w), to_px_y(y - fm.ascent() + 4),
+                                     to_px_x(tbl_left + total_w), to_px_y(y + line_h - fm.ascent()))
+                    y += line_h
+                elif kind == "total_row":
+                    fm = painter.fontMetrics(font_b)
+                    x = tbl_left
+                    for txt, cw in zip(data, col_w):
+                        painter.setFont(font_b)
+                        fm = painter.fontMetrics()
+                        fw = fm.width(str(txt)) if txt else 0
+                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), str(txt))
+                        x += cw
+                    y += line_h
+                    # Bottom border
+                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
+                                     to_px_x(tbl_left + total_w), to_px_y(y))
+                elif kind == "thanks":
+                    draw_center(data, y, font_b)
+                    y += line_h * 2.0
+                elif kind == "footer":
+                    draw_center(data, y, font_s)
+            painter.end()
+        except Exception as e:
+            painter.end()
+            raise RuntimeError(f"打印出错: {e}")
+
+
+    def _build_print_lines(self, items, customer, now_str):
+        total = sum(item["quantity"] * item["product"]["price"] for item in items)
+        rows = [
+            ("title", "【商品销货单】"),
+            ("sep", None),
+            ("field2", ("客户", customer.get("name", "—"), "销售编号", customer.get("sale_no", "—"), "电话", customer.get("phone", "—"))),
+            ("field2", ("地址", customer.get("address", "—"), "日期", now_str[:10], "", "")),
+        ]
+        pay_status = customer.get("payment_status", "付全款")
+        if pay_status == "部分付款":
+            paid = customer.get("paid_amount", 0)
+            rows.append(("field2", (
+                "付款情况", pay_status,
+                "实付金额", f"¥{paid:.2f}",
+                "未付", f"¥{total - paid:.2f}"
+            )))
+        else:
+            rows.append(("field2", (
+                "付款情况", pay_status,
+                "合计", f"¥{total:.2f}",
+                "", ""
+            )))
+        rows.append(("sep", None))
+        rows.append(("th", ["商品名称", "型号", "单价", "数量", "合计"]))
+        for item in items:
+            p = item["product"]
+            unit_price = item["product"]["price"]
+            amount = item["quantity"] * unit_price
+            rows.append(("row", (p["name"], p.get("model", "—")[:12], f"¥{unit_price:.2f}", str(item["quantity"]), f"¥{amount:.2f}")))
+        rows.append(("total_row", ("", "", "", "合计", f"¥{total:.2f}")))
+        rows.append(("thanks", "谢谢惠顾！"))
+        footer = customer.get("phone", "")
+        if footer:
+            rows.append(("footer", footer))
+        return rows
+
+
+    def do_print(self, items, customer):
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dlg = QPrintDialog(printer)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self._print_lines(printer, self._build_print_lines(items, customer, now_str))
+            except Exception as e:
+                QMessageBox.warning(self, "打印失败", f"打印时出错:\n{e}")
+            else:
+                QMessageBox.information(self, "完成", "销货已完成！")
+        else:
+            QMessageBox.information(self, "完成", "销货已保存（打印已取消）。")
+        self.accept()
+
+class RecordDialog(QDialog):
+    def __init__(self, product, is_admin):
+        super().__init__()
+        self.product = product
+        self.is_admin = is_admin
+        self.init_ui()
+
+    def init_ui(self):
+        try:
+            self._init_ui_inner()
+        except Exception as e:
+            import traceback
+            QMessageBox.critical(self, "错误", f"加载记录弹窗失败:\n{e}\n\n{traceback.format_exc()}")
+
+    def _init_ui_inner(self):
+        self.setWindowTitle(f"操作记录 - {self.product['name']}")
+        self.setFixedSize(1100, 600)
+        self.setModal(True)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+
+        # 筛选栏（两行）
+        filter_box = QVBoxLayout()
+        filter_box.setSpacing(6)
+
+        # 第一行：类型 + 产品/型号/客户
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("类型:"))
+        self.type_combo = QComboBox()
+        self.type_combo.addItems(["全部", "进货", "销货"])
+        self.type_combo.setFixedWidth(90)
+        row1.addWidget(self.type_combo)
+        row1.addSpacing(8)
+
+        self.f_product_name = QLineEdit()
+        self.f_product_name.setPlaceholderText("产品名称")
+        self.f_product_name.setFixedWidth(100)
+        row1.addWidget(QLabel("产品:"))
+        row1.addWidget(self.f_product_name)
+
+        self.f_model = QLineEdit()
+        self.f_model.setPlaceholderText("型号")
+        self.f_model.setFixedWidth(80)
+        row1.addWidget(QLabel("型号:"))
+        row1.addWidget(self.f_model)
+
+        self.f_customer = QLineEdit()
+        self.f_customer.setPlaceholderText("客户姓名")
+        self.f_customer.setFixedWidth(90)
+        row1.addWidget(QLabel("客户:"))
+        row1.addWidget(self.f_customer)
+
+        search_btn = QPushButton("筛选")
+        search_btn.setFixedWidth(70)
+        search_btn.clicked.connect(self.load_records)
+        row1.addWidget(search_btn)
+        row1.addStretch()
+        filter_box.addLayout(row1)
+
+        # 第二行：住址/电话/付款 + 统计
+        row2 = QHBoxLayout()
+        self.f_address = QLineEdit()
+        self.f_address.setPlaceholderText("住址")
+        self.f_address.setFixedWidth(100)
+        row2.addWidget(QLabel("住址:"))
+        row2.addWidget(self.f_address)
+
+        self.f_phone = QLineEdit()
+        self.f_phone.setPlaceholderText("电话")
+        self.f_phone.setFixedWidth(110)
+        row2.addWidget(QLabel("电话:"))
+        row2.addWidget(self.f_phone)
+
+        self.f_payment = QComboBox()
+        self.f_payment.addItems(["全部", "付全款", "未付款", "部分付款"])
+        self.f_payment.setFixedWidth(90)
+        row2.addWidget(QLabel("付款:"))
+        row2.addWidget(self.f_payment)
+
+        self.summary_label = QLabel()
+        self.summary_label.setStyleSheet("color:#2c3e50; font-weight:bold; font-size:12px;")
+        row2.addWidget(self.summary_label)
+        row2.addStretch()
+        filter_box.addLayout(row2)
+
+        layout.addLayout(filter_box)
+
+        # Tab：销货 / 进货
+        self.tabs = QTabWidget()
+        self.buy_table = self._make_table()
+        self.sell_table = self._make_table()
+        self.tabs.addTab(self.sell_table, "销货记录")
+        self.tabs.addTab(self.buy_table, "进货记录")
+        layout.addWidget(self.tabs)
+
+        # 底部按钮栏：打印 + 导出Excel
+        btn_layout = QHBoxLayout()
+        self.print_btn = QPushButton("打印(0)")
+        self.print_btn.setFixedWidth(120)
+        self.print_btn.setEnabled(False)
+        self.print_btn.clicked.connect(self._do_print_selected)
+        self.export_btn = QPushButton("导出Excel(0)")
+        self.export_btn.setFixedWidth(120)
+        self.export_btn.setEnabled(False)
+        self.export_btn.clicked.connect(self._do_export_excel)
+        btn_layout.addWidget(self.print_btn)
+        btn_layout.addWidget(self.export_btn)
+        btn_layout.addStretch()
+        layout.addLayout(btn_layout)
+
+        self.setLayout(layout)
+        self.load_records()
+
+    def _make_table(self):
+        tbl = QTableWidget()
+        if self.is_admin:
+            headers = ["☑", "ID", "产品", "型号", "数量", "单价", "金额", "客户姓名", "住址", "电话", "付款情况", "付款金额", "操作"]
+            tbl.setColumnCount(13)
+        else:
+            headers = ["☑", "ID", "产品", "型号", "数量", "单价", "金额", "客户姓名", "住址", "电话", "付款情况", "付款金额"]
+            tbl.setColumnCount(12)
+        tbl.setHorizontalHeaderLabels(headers)
+        tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        tbl.setColumnWidth(0, 36)   # checkbox
+        tbl.setColumnWidth(1, 40)   # ID
+        tbl.setColumnWidth(2, 80)   # 产品
+        tbl.setColumnWidth(3, 80)   # 型号
+        tbl.setColumnWidth(4, 50)   # 数量
+        tbl.setColumnWidth(5, 70)   # 单价
+        tbl.setColumnWidth(6, 80)   # 金额
+        tbl.setColumnWidth(7, 80)   # 客户姓名
+        tbl.setColumnWidth(8, 100)  # 住址
+        tbl.setColumnWidth(9, 100)  # 电话
+        tbl.setColumnWidth(10, 80)  # 付款情况
+        tbl.setColumnWidth(11, 80)  # 付款金额
+        if self.is_admin:
+            tbl.setColumnWidth(12, 60)  # 操作
+        tbl.horizontalHeader().setStretchLastSection(False)
+        tbl.horizontalHeader().setSectionsClickable(True)
+        tbl.horizontalHeader().sectionClicked.connect(self._on_header_click)
+        tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.setAlternatingRowColors(True)
+        tbl.verticalHeader().setDefaultSectionSize(38)
+        return tbl
+
+    def _on_header_click(self, col):
+        tbl = self.tabs.currentWidget()
+        if col != 0:
+            return
+        all_checked = all(
+            tbl.cellWidget(r, 0) is not None and
+            any(cb.checkState() == Qt.CheckState.Checked
+                for cb in tbl.cellWidget(r, 0).findChildren(QCheckBox))
+            for r in range(tbl.rowCount())
+        )
+        state = Qt.CheckState.Unchecked if all_checked else Qt.CheckState.Checked
+        for r in range(tbl.rowCount()):
+            w = tbl.cellWidget(r, 0)
+            if w:
+                for cb in w.findChildren(QCheckBox):
+                    cb.setCheckState(state)
+                    break
+
+    def _do_print_selected(self):
+        tbl = self.tabs.currentWidget()
+        rows = self._get_checked_rows(tbl)
+        if not rows:
+            return
+        from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dlg = QPrintDialog(printer)
+        if dlg.exec() != QPrintDialog.DialogCode.Accepted:
+            return
+        lines = ["=" * 50, "       商品销货单（批量）", "=" * 50]
+        for r in rows:
+            lines.append(
+                f"{r['product_name']} | {r.get('product_model','—')} | "
+                f"数量:{r['quantity']} | 单价:¥{r['price']:.2f} | "
+                f"客户:{r.get('customer_name','—')} | "
+                f"电话:{r.get('customer_phone','—')} | "
+                f"付款:{r.get('payment_status','—')} | "
+                f"实付:¥{r.get('paid_amount') or 0:.2f}"
+            )
+        lines.append("=" * 50)
+        painter = QPainter()
+        if not painter.begin(printer):
+            return
+        font = QFont("Courier New", 9)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        line_h = fm.descent() + fm.ascent() + 4
+        y = 100
+        for line in lines:
+            if y + line_h > printer.pageRect(QPrinter.Unit.Point).height() - 60:
+                printer.newPage()
+                y = 100
+            painter.drawText(80, int(y + fm.ascent()), line)
+            y += line_h
+        painter.end()
+        QMessageBox.information(self, "完成", f"已发送 {len(rows)} 条记录到打印机")
+
+    def _do_export_excel(self):
+        tbl = self.tabs.currentWidget()
+        rows = self._get_checked_rows(tbl)
+        if not rows:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "导出Excel", f"销货记录_{datetime.now().strftime('%Y%m%d%H%M%S')}.xlsx", "Excel Files (*.xlsx)")
+        if not path:
+            return
+        try:
+            from openpyxl import Workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "销货记录"
+            ws.append(["ID", "产品", "型号", "数量", "单价", "金额", "客户姓名", "住址", "电话", "付款情况", "付款金额"])
+            for r in rows:
+                ws.append([
+                    r["id"], r["product_name"], r.get("product_model", ""),
+                    r["quantity"], r["price"], r["quantity"] * r["price"],
+                    r.get("customer_name", ""), r.get("customer_address", ""),
+                    r.get("customer_phone", ""), r.get("payment_status", ""),
+                    r.get("paid_amount") or 0
+                ])
+            wb.save(path)
+            QMessageBox.information(self, "完成", f"已导出 {len(rows)} 条记录到:\n{path}")
+        except Exception as e:
+            QMessageBox.warning(self, "导出失败", str(e))
+
+    def _get_checked_rows(self, tbl):
+        rows = []
+        for r in range(tbl.rowCount()):
+            w = tbl.cellWidget(r, 0)
+            if w:
+                for child in w.findChildren(QCheckBox):
+                    if child.checkState() == Qt.CheckState.Checked:
+                        rows.append(tbl.item(r, 1).text())  # use ID to find record
+                        break
+        # convert IDs to record dicts
+        from models.database import get_transactions
+        all_rows = get_transactions(pid=self.product["id"])
+        checked_ids = set(int(tbl.item(r, 1).text()) for r in range(tbl.rowCount())
+                         if tbl.cellWidget(r, 0) and
+                         any(cb.checkState() == Qt.CheckState.Checked
+                             for cb in tbl.cellWidget(r, 0).findChildren(QCheckBox)))
+        return [row for row in all_rows if row["id"] in checked_ids]
+
+    def _update_print_export_buttons(self):
+        tbl = self.tabs.currentWidget()
+        checked = 0
+        for r in range(tbl.rowCount()):
+            w = tbl.cellWidget(r, 0)
+            if w:
+                for cb in w.findChildren(QCheckBox):
+                    if cb.checkState() == Qt.CheckState.Checked:
+                        checked += 1
+                    break
+        self.print_btn.setEnabled(checked)
+        self.export_btn.setEnabled(checked)
+        self.print_btn.setText(f"打印({checked})")
+        self.export_btn.setText(f"导出Excel({checked})")
+
+    def load_records(self):
+        from models.database import get_transactions
+        type_map = {"全部": None, "进货": "buy", "销货": "sell"}
+        typ = type_map[self.type_combo.currentText()]
+
+        records = get_transactions(
+            pid=self.product["id"],
+            typ=typ,
+            product_name=self.f_product_name.text().strip() or None,
+            product_model=self.f_model.text().strip() or None,
+            customer_name=self.f_customer.text().strip() or None,
+            customer_address=self.f_address.text().strip() or None,
+            customer_phone=self.f_phone.text().strip() or None,
+            payment_status=self.f_payment.currentText() if self.f_payment.currentText() != "全部" else None,
+        )
+
+        buy_rows = [r for r in records if r["type"] == "buy"]
+        sell_rows = [r for r in records if r["type"] == "sell"]
+
+        self._fill_table(self.buy_table, buy_rows)
+        self._fill_table(self.sell_table, sell_rows)
+
+        total_in = sum(r["quantity"] * r["price"] for r in buy_rows)
+        total_out = sum(r["quantity"] * r["price"] for r in sell_rows)
+        self.summary_label.setText(
+            f"进货: {len(buy_rows)} 条 / ¥{total_in:.2f}  |  "
+            f"销货: {len(sell_rows)} 条 / ¥{total_out:.2f}  |  "
+            f"利润: ¥{total_out - total_in:.2f}"
+        )
+
+    def _edit_record(self, record):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("修改记录")
+        dlg.setFixedSize(400, 380)
+        dlg.setModal(True)
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+
+        g = QGridLayout()
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(8)
+
+        cname = self._row_dlg(g, "客户姓名:", 0, QLineEdit(record.get("customer_name") or ""))
+        caddr = self._row_dlg(g, "客户住址:", 1, QLineEdit(record.get("customer_address") or ""))
+        cphone = self._row_dlg(g, "客户电话:", 2, QLineEdit(record.get("customer_phone") or ""))
+
+        lbl_pay = QLabel("付款情况:")
+        lbl_pay.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl_pay.setFixedWidth(80)
+        pay_combo = QComboBox()
+        pay_combo.addItems(["付全款", "未付款", "部分付款"])
+        if record.get("payment_status"):
+            pay_combo.setCurrentText(record["payment_status"])
+        g.addWidget(lbl_pay, 3, 0)
+        g.addWidget(pay_combo, 3, 1)
+
+        lbl_paid = QLabel("付款金额:")
+        lbl_paid.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl_paid.setFixedWidth(80)
+        paid_spin = QDoubleSpinBox()
+        paid_spin.setRange(0, 99999999)
+        paid_spin.setDecimals(2)
+        paid_spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        paid_spin.setValue(record.get("paid_amount") or 0)
+        g.addWidget(lbl_paid, 4, 0)
+        g.addWidget(paid_spin, 4, 1)
+
+        qty_lbl = self._row_dlg(g, "数量:", 5,
+            QSpinBox() if record["type"] == "buy"
+            else QSpinBox())
+        qty_lbl.setRange(1, 999999)
+        qty_lbl.setValue(record["quantity"])
+        qty_lbl.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+
+        layout.addLayout(g)
+        layout.addStretch()
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        save_btn = QPushButton("保存")
+        save_btn.setFixedSize(80, 34)
+        save_btn.clicked.connect(lambda: self._save_record(
+            dlg, record, cname.text().strip(), caddr.text().strip(),
+            cphone.text().strip(), pay_combo.currentText(),
+            paid_spin.value(), qty_lbl.value()
+        ))
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setFixedSize(80, 34)
+        cancel_btn.clicked.connect(dlg.reject)
+        btns.addWidget(save_btn)
+        btns.addWidget(cancel_btn)
+        layout.addLayout(btns)
+
+        dlg.setLayout(layout)
+        dlg.exec()
+
+    def _row_dlg(self, grid, label, row, widget):
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFixedWidth(80)
+        grid.addWidget(lbl, row, 0)
+        grid.addWidget(widget, row, 1)
+        return widget
+
+    def _save_record(self, dlg, record, cname, caddr, cphone, payment, paid_amt, new_qty):
+        from models.database import get_connection
+        conn = get_connection()
+        conn.execute("""
+            UPDATE transactions SET
+                customer_name=?, customer_address=?, customer_phone=?,
+                payment_status=?, paid_amount=?, quantity=?
+            WHERE id=?
+        """, (cname, caddr, cphone, payment, paid_amt, new_qty, record["id"]))
+        # 同步库存
+        diff = new_qty - record["quantity"]
+        if diff != 0:
+            if record["type"] == "buy":
+                conn.execute("UPDATE products SET stock=stock+? WHERE id=?", (diff, record["product_id"]))
+            else:
+                conn.execute("UPDATE products SET stock=stock-?, sold=sold+? WHERE id=?",
+                            (diff, diff, record["product_id"]))
+        conn.commit()
+        conn.close()
+        dlg.accept()
+        self.load_records()
+        QMessageBox.information(self, "完成", "记录已修改")
+
+    def _fill_table(self, tbl, rows):
+        tbl.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            # 复选框
+            cb = QCheckBox()
+            cb.setCheckState(Qt.CheckState.Unchecked)
+            cb.stateChanged.connect(self._update_print_export_buttons)
+            w = QWidget()
+            l = QHBoxLayout(w)
+            l.addWidget(cb, alignment=Qt.AlignmentFlag.AlignCenter)
+            l.setContentsMargins(0,0,0,0)
+            tbl.setCellWidget(i, 0, w)
+
+            tbl.setItem(i, 1, QTableWidgetItem(str(r["id"])))
+            tbl.setItem(i, 2, QTableWidgetItem(r["product_name"]))
+            tbl.setItem(i, 3, QTableWidgetItem(r.get("product_model") or "—"))
+            tbl.setItem(i, 4, QTableWidgetItem(str(r["quantity"])))
+            tbl.setItem(i, 5, QTableWidgetItem(f"¥{r['price']:.2f}"))
+            tbl.setItem(i, 6, QTableWidgetItem(f"¥{r['quantity'] * r['price']:.2f}"))
+            tbl.setItem(i, 7, QTableWidgetItem(r.get("customer_name") or "—"))
+            tbl.setItem(i, 8, QTableWidgetItem(r.get("customer_address") or "—"))
+            tbl.setItem(i, 9, QTableWidgetItem(r.get("customer_phone") or "—"))
+            tbl.setItem(i, 10, QTableWidgetItem(r.get("payment_status") or "—"))
+            paid = r.get("paid_amount")
+            tbl.setItem(i, 11, QTableWidgetItem(f"¥{paid:.2f}" if paid else "—"))
+            if self.is_admin:
+                op_w = QWidget()
+                op_layout = QHBoxLayout(op_w)
+                op_layout.setContentsMargins(2,2,2,2)
+                edit_btn = QPushButton("修改")
+                edit_btn.setFixedSize(48, 26)
+                edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                edit_btn.clicked.connect(lambda _, rec=r: self._edit_record(rec))
+                op_layout.addWidget(edit_btn)
+                tbl.setCellWidget(i, 12, op_w)
+        self._update_print_export_buttons()

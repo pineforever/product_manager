@@ -1,0 +1,172 @@
+import sqlite3
+import os
+from datetime import datetime
+
+DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "products.db")
+
+def get_connection():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_database():
+    conn = get_connection()
+    c = conn.cursor()
+
+    # 用户表
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('admin','operator'))
+        )
+    """)
+
+    # 商品表
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category TEXT NOT NULL,
+            name TEXT NOT NULL,
+            model TEXT,
+            stock INTEGER DEFAULT 0,
+            sold INTEGER DEFAULT 0,
+            price REAL DEFAULT 0,
+            cost REAL DEFAULT 0,
+            location TEXT,
+            supplier TEXT,
+            supplier_phone TEXT,
+            image_path TEXT,
+            remark TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 流水记录表（销货增加客户信息、付款信息、销售编号）
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            product_name TEXT NOT NULL,
+            product_model TEXT,
+            type TEXT NOT NULL CHECK(type IN ('buy','sell')),
+            quantity INTEGER NOT NULL,
+            price REAL NOT NULL,
+            operator TEXT NOT NULL,
+            customer_name TEXT,
+            customer_address TEXT,
+            customer_phone TEXT,
+            payment_status TEXT DEFAULT '未付款',
+            paid_amount REAL DEFAULT 0,
+            sale_no TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (product_id) REFERENCES products(id)
+        )
+    """)
+
+    # 插入默认账户
+    c.execute("SELECT COUNT(*) FROM users")
+    if c.fetchone()[0] == 0:
+        c.execute("INSERT INTO users VALUES (NULL,?,?,?)", ("admin","admin123","admin"))
+        c.execute("INSERT INTO users VALUES (NULL,?,?,?)", ("operator","op123456","operator"))
+
+    conn.commit()
+    conn.close()
+
+def get_users():
+    conn = get_connection()
+    rows = conn.execute("SELECT id,username,password,role FROM users").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def add_product(category, name, model, stock, price, cost, location, supplier, supplier_phone, image_path, remark):
+    conn = get_connection()
+    conn.execute("""
+        INSERT INTO products (category,name,model,stock,price,cost,location,supplier,supplier_phone,image_path,remark)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    """, (category,name,model,stock,price,cost,location,supplier,supplier_phone,image_path,remark))
+    conn.commit()
+    conn.close()
+
+def update_product(pid, name, model, stock, sold, price, cost, location, supplier, supplier_phone, image_path, remark):
+    conn = get_connection()
+    conn.execute("""
+        UPDATE products SET name=?,model=?,stock=?,sold=?,price=?,cost=?,location=?,supplier=?,supplier_phone=?,image_path=?,remark=?
+        WHERE id=?
+    """, (name,model,stock,sold,price,cost,location,supplier,supplier_phone,image_path,remark,pid))
+    conn.commit()
+    conn.close()
+
+def delete_product(pid):
+    conn = get_connection()
+    conn.execute("DELETE FROM products WHERE id=?", (pid,))
+    conn.commit()
+    conn.close()
+
+def get_products_by_category(category):
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT id,category,name,model,stock,sold,price,cost,location,supplier,supplier_phone,image_path,remark
+        FROM products WHERE category=? ORDER BY id DESC
+    """, (category,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def record_transaction(pid, pname, pmodel, typ, qty, price, operator,
+                       customer_name="", customer_address="", customer_phone="",
+                       payment_status="", paid_amount=0, sale_no=""):
+    conn = get_connection()
+    conn.execute("""
+        INSERT INTO transactions (product_id,product_name,product_model,type,quantity,price,operator,
+        customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (pid,pname,pmodel,typ,qty,price,operator,
+          customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no))
+    if typ == "buy":
+        conn.execute("UPDATE products SET stock=stock+? WHERE id=?", (qty,pid))
+    else:
+        conn.execute("UPDATE products SET stock=stock-?,sold=sold+? WHERE id=?", (qty,qty,pid))
+    conn.commit()
+    conn.close()
+
+def fix_transaction(tid, new_qty):
+    conn = get_connection()
+    row = conn.execute("SELECT product_id,type,quantity FROM transactions WHERE id=?",(tid,)).fetchone()
+    if row:
+        diff = new_qty - row["quantity"]
+        if row["type"] == "buy":
+            conn.execute("UPDATE products SET stock=stock+? WHERE id=?",(diff,row["product_id"]))
+        else:
+            conn.execute("UPDATE products SET stock=stock-?,sold=sold+? WHERE id=?",(diff,diff,row["product_id"]))
+        conn.execute("UPDATE transactions SET quantity=? WHERE id=?",(new_qty,tid))
+    conn.commit()
+    conn.close()
+
+def get_transactions(pid=None, typ=None, date_from=None, date_to=None,
+                     product_name=None, product_model=None,
+                     customer_name=None, customer_address=None,
+                     customer_phone=None, payment_status=None):
+    conn = get_connection()
+    q = """SELECT id,product_id,product_name,product_model,type,quantity,price,operator,
+           customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no,created_at
+           FROM transactions WHERE 1=1"""
+    params = []
+    if pid: q += " AND product_id=?"; params.append(pid)
+    if typ: q += " AND type=?"; params.append(typ)
+    if date_from: q += " AND created_at>=?"; params.append(date_from)
+    if date_to: q += " AND created_at<=?"; params.append(date_to)
+    if product_name: q += " AND product_name LIKE ?"; params.append(f"%{product_name}%")
+    if product_model: q += " AND product_model LIKE ?"; params.append(f"%{product_model}%")
+    if customer_name: q += " AND customer_name LIKE ?"; params.append(f"%{customer_name}%")
+    if customer_address: q += " AND customer_address LIKE ?"; params.append(f"%{customer_address}%")
+    if customer_phone: q += " AND customer_phone LIKE ?"; params.append(f"%{customer_phone}%")
+    if payment_status: q += " AND payment_status=?"; params.append(payment_status)
+    q += " ORDER BY created_at DESC"
+    rows = conn.execute(q, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def generate_sale_no():
+    return f"ST{datetime.now().strftime('%Y%m%d%H%M%S')}"

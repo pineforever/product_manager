@@ -1,0 +1,323 @@
+import os
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QLabel, QMessageBox, QDialog, QToolTip
+)
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QGuiApplication, QPixmap, QPainter, QFont, QColor, QCursor
+from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
+from PyQt6.QtCore import pyqtSlot
+
+from ui.dialogs import ProductDialog, TransDialog, RecordDialog, SellMultipleDialog
+from models.database import get_products_by_category, delete_product, record_transaction
+
+
+class ProductTable(QWidget):
+    def __init__(self, category, is_admin, current_user):
+        super().__init__()
+        self.category = category
+        self.is_admin = is_admin
+        self.current_user = current_user
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QVBoxLayout()
+        layout.setContentsMargins(12, 12, 12, 8)
+        layout.setSpacing(8)
+
+        # 工具栏
+        toolbar = QHBoxLayout()
+        self.add_btn = QPushButton("+ 新增商品")
+        self.add_btn.setFixedHeight(32)
+        self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_btn.clicked.connect(self.add_product)
+        toolbar.addWidget(self.add_btn)
+        toolbar.addStretch()
+        self.total_label = QLabel()
+        self.total_label.setStyleSheet("color: #7f8c8d; font-size: 12px;")
+        toolbar.addWidget(self.total_label)
+        refresh_btn = QPushButton("刷新")
+        refresh_btn.setFixedHeight(32)
+        refresh_btn.clicked.connect(self.load_data)
+        toolbar.addWidget(refresh_btn)
+        if self.is_admin:
+            sell_multi_btn = QPushButton("批量销货")
+            sell_multi_btn.setFixedHeight(32)
+            sell_multi_btn.setStyleSheet("QPushButton { color: #2980b9; font-weight: bold; }")
+            sell_multi_btn.clicked.connect(self.sell_multiple)
+            toolbar.addWidget(sell_multi_btn)
+        layout.addLayout(toolbar)
+
+        # 表格
+        # 列: ID/名称/型号/库存/已卖出/单价/进价(管理员)/备注/所在位置(管理员)/供货商(管理员)/供货商电话(管理员)/图片/操作
+        self.table = QTableWidget()
+        self._setup_columns()
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        layout.addWidget(self.table)
+
+        self.setLayout(layout)
+        self.load_data()
+
+    def _setup_columns(self):
+        if self.is_admin:
+            headers = ["ID","名称","型号","库存","已卖出","单价","备注","详情","图片","操作"]
+            self.table.setColumnCount(10)
+        else:
+            headers = ["ID","名称","型号","库存","已卖出","单价","备注","图片","操作"]
+            self.table.setColumnCount(9)
+        self.table.setHorizontalHeaderLabels(headers)
+
+        # 固定列宽
+        self.table.setColumnWidth(0, 45)   # ID
+        self.table.setColumnWidth(2, 80)   # 型号
+        self.table.setColumnWidth(3, 60)   # 库存
+        self.table.setColumnWidth(4, 60)   # 已卖出
+        self.table.setColumnWidth(5, 80)   # 单价
+
+        if self.is_admin:
+            self.table.setColumnWidth(6, 150)  # 备注
+            self.table.setColumnWidth(7, 220)  # 详情（进价/供货商/电话）
+            self.table.setColumnWidth(8, 80)   # 图片
+            self.table.setColumnWidth(9, 360) # 操作（5按钮）
+            self.table.setRowHeight(0, 70)
+        else:
+            self.table.setColumnWidth(6, 200)  # 备注
+            self.table.setColumnWidth(7, 80)   # 图片
+            self.table.setColumnWidth(8, 280)  # 操作（3按钮）
+        self.table.horizontalHeader().setStretchLastSection(False)
+
+    def load_data(self):
+        products = get_products_by_category(self.category)
+        self.table.setRowCount(len(products))
+
+        total_stock = sum(p["stock"] for p in products)
+        total_sold = sum(p["sold"] for p in products)
+        self.total_label.setText(f"共 {len(products)} 款  |  库存: {total_stock}  |  已销: {total_sold}")
+
+        for i, p in enumerate(products):
+            col = 0
+            self.table.setItem(i, col, QTableWidgetItem(str(p["id"]))); col += 1
+            self.table.setItem(i, col, QTableWidgetItem(p["name"])); col += 1
+            self.table.setItem(i, col, QTableWidgetItem(p["model"] or "—")); col += 1
+            self.table.setItem(i, col, QTableWidgetItem(str(p["stock"]))); col += 1
+            self.table.setItem(i, col, QTableWidgetItem(str(p["sold"]))); col += 1
+            self.table.setItem(i, col, QTableWidgetItem(f"¥{p['price']:.2f}")); col += 1
+
+            if self.is_admin:
+                # 备注（col 6）：点击显示完整文字
+                remark_text = p["remark"] or ""
+                display = remark_text if len(remark_text) <= 10 else remark_text[:10] + "…"
+                remark_lbl = QLabel(display)
+                remark_lbl.setStyleSheet("padding-left: 4px; font-size: 12px;")
+                remark_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+                remark_lbl.setProperty("_full", remark_text)
+                remark_lbl.setProperty("_shown", False)
+                remark_lbl.setToolTip(remark_text)
+                remark_lbl.mousePressEvent = lambda e, lbl=remark_lbl: self._toggle_remark(lbl)
+                self.table.setCellWidget(i, col, remark_lbl)
+                col += 1
+                # 详情格（col 7）：点击切换显示/隐藏进价、供货商、电话
+                detail_label = QLabel("******")
+                detail_label.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
+                detail_label.setCursor(Qt.CursorShape.PointingHandCursor)
+                full_detail = f"进价: ¥{p['cost']:.2f}  供货商: {p.get('supplier') or '—'}  电话: {p.get('supplier_phone') or '—'}"
+                detail_label.setProperty("_secret", full_detail)
+                detail_label.setProperty("_shown", False)
+                detail_label.mousePressEvent = lambda e, lbl=detail_label: self._toggle_detail(lbl)
+                self.table.setCellWidget(i, col, detail_label)
+                col += 1
+            else:
+                self.table.setItem(i, col, QTableWidgetItem(p["remark"] or "")); col += 1
+
+            # 图片列
+            img_w = QWidget()
+            img_layout = QHBoxLayout(img_w)
+            img_layout.setContentsMargins(2, 2, 2, 2)
+            img_layout.setSpacing(2)
+            if p.get("image_path") and os.path.exists(p["image_path"]):
+                btn = QPushButton("预览")
+                btn.setFixedSize(52, 28)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _, path=p["image_path"]: self._show_image(path))
+                img_layout.addWidget(btn)
+            else:
+                lbl = QLabel("无")
+                lbl.setStyleSheet("color: #bbb; font-size: 11px;")
+                img_layout.addWidget(lbl)
+            self.table.setCellWidget(i, col, img_w)
+            col += 1
+
+            self._add_buttons(i, p, col)
+
+    def _show_image(self, path):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("图片预览")
+        dlg.setModal(True)
+        layout = QVBoxLayout()
+        lbl = QLabel()
+        pix = QPixmap(path)
+        # 限制最大 600x500
+        if pix.width() > 600 or pix.height() > 500:
+            pix = pix.scaled(600, 500, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        lbl.setPixmap(pix)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(lbl)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dlg.accept)
+        layout.addWidget(close_btn)
+        dlg.setLayout(layout)
+        dlg.exec()
+
+    def _add_buttons(self, row, product, op_col):
+        # 操作列按钮：居中（左右 stretch）
+        btn_w = QWidget()
+        btn_layout = QHBoxLayout(btn_w)
+        btn_layout.setContentsMargins(0, 0, 0, 0)
+        btn_layout.setSpacing(4)
+        btn_layout.addStretch()
+
+        if self.is_admin:
+            edit_btn = QPushButton("修改")
+            edit_btn.setFixedSize(52, 28)
+            edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            edit_btn.clicked.connect(lambda _, p=product: self.edit_product(p))
+            btn_layout.addWidget(edit_btn)
+
+            del_btn = QPushButton("删除")
+            del_btn.setFixedSize(52, 28)
+            del_btn.setStyleSheet("QPushButton { color: #e74c3c; }")
+            del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            del_btn.clicked.connect(lambda _, p=product: self.delete_product(p))
+            btn_layout.addWidget(del_btn)
+
+        buy_btn = QPushButton("进货")
+        buy_btn.setFixedSize(52, 28)
+        buy_btn.setStyleSheet("QPushButton { color: #27ae60; font-weight: bold; }")
+        buy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        buy_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "buy"))
+        btn_layout.addWidget(buy_btn)
+
+        sell_btn = QPushButton("销货")
+        sell_btn.setFixedSize(52, 28)
+        sell_btn.setStyleSheet("QPushButton { color: #2980b9; font-weight: bold; }")
+        sell_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sell_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "sell"))
+        btn_layout.addWidget(sell_btn)
+
+        record_btn = QPushButton("记录")
+        record_btn.setFixedSize(52, 28)
+        record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        record_btn.clicked.connect(lambda _, p=product: self.show_records(p))
+        btn_layout.addWidget(record_btn)
+
+        btn_layout.addStretch()
+        self.table.setCellWidget(row, op_col, btn_w)
+
+    def _toggle_detail(self, lbl):
+        if lbl.property("_shown"):
+            lbl.setText("******")
+            lbl.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
+            lbl.setProperty("_shown", False)
+        else:
+            lbl.setText(lbl.property("_secret"))
+            lbl.setStyleSheet("color: #5DADE2; font-weight: bold; font-size: 13px; padding-left: 4px;")
+            lbl.setProperty("_shown", True)
+
+    def _toggle_remark(self, lbl):
+        if lbl.property("_shown"):
+            txt = lbl.property("_full") or ""
+            lbl.setText(txt if len(txt) <= 10 else txt[:10] + "…")
+            lbl.setProperty("_shown", False)
+        else:
+            lbl.setText(lbl.property("_full") or "")
+            lbl.setProperty("_shown", True)
+
+    def add_product(self):
+        dlg = ProductDialog(is_admin=self.is_admin)
+        if dlg.exec():
+            from models.database import add_product
+            data = dlg.get_data()
+            add_product(self.category, data["name"], data["model"],
+                       data["stock"], data["price"], data["cost"],
+                       data["location"], data["supplier"], data["supplier_phone"],
+                       data["image_path"], data["remark"])
+            self.load_data()
+
+    def edit_product(self, product):
+        dlg = ProductDialog(product=product, is_admin=self.is_admin)
+        if dlg.exec():
+            from models.database import update_product
+            data = dlg.get_data()
+            update_product(product["id"], data["name"], data["model"],
+                           data["stock"], product["sold"], data["price"],
+                           data["cost"], data["location"], data["supplier"],
+                           data["supplier_phone"], data["image_path"], data["remark"])
+            self.load_data()
+
+    def delete_product(self, product):
+        reply = QMessageBox.question(self, "确认删除",
+                                      f"确定删除「{product['name']}」吗？此操作不可恢复。",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply == QMessageBox.StandardButton.Yes:
+            delete_product(product["id"])
+            self.load_data()
+
+    def trans_product(self, product, trans_type):
+        if trans_type == "sell" and product["stock"] <= 0:
+            QMessageBox.information(self, "提示", "库存为0，无法销货")
+            return
+        dlg = SellMultipleDialog(product, self.is_admin, self.current_user, trans_type)
+        if dlg.exec():
+            selected = dlg.get_selected()
+            customer = dlg.get_customer()
+            for item in selected:
+                p = item["product"]
+                qty = item["quantity"]
+                price = item.get("price", p["price"])
+                if trans_type == "buy":
+                    record_transaction(p["id"], p["name"], p.get("model", ""),
+                                      trans_type, qty, price, self.current_user["username"],
+                                      "", "", "", "", 0, "")
+                else:
+                    record_transaction(p["id"], p["name"], p.get("model", ""),
+                                      trans_type, qty, price, self.current_user["username"],
+                                      customer["name"], customer["address"], customer["phone"],
+                                      customer.get("payment_status", "付全款"),
+                                      customer.get("paid_amount", 0),
+                                      customer.get("sale_no", ""))
+                    # Print
+                    dlg.do_print(selected, customer)
+                    self.load_data()
+                    return
+            self.load_data()
+
+    def show_records(self, product):
+        dlg = RecordDialog(product=product, is_admin=self.is_admin)
+        dlg.exec()
+        self.load_data()
+
+    def sell_multiple(self):
+        products = get_products_by_category(self.category)
+        if not products:
+            QMessageBox.information(self, "提示", "当前分类没有商品")
+            return
+        dlg = SellMultipleDialog(products, self.is_admin, self.current_user, "sell")
+        if dlg.exec():
+            selected = dlg.get_selected()
+            customer = dlg.get_customer()
+            for item in selected:
+                p = item["product"]
+                record_transaction(p["id"], p["name"], p.get("model", ""),
+                                   "sell", item["quantity"], p["price"],
+                                   self.current_user["username"],
+                                   customer["name"], customer["address"], customer["phone"],
+                                   customer.get("payment_status", "付全款"),
+                                   customer.get("paid_amount", 0),
+                                   customer.get("sale_no", ""))
+            dlg.do_print(selected, customer)
+            self.load_data()

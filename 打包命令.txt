@@ -1,0 +1,1 @@
+D:/projects/product_manager/.venv/Scripts/python -m PyInstaller -F -w -n product.exe --clean main.py

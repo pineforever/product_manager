@@ -1,0 +1,16 @@
+{
+    "name": "product_manager",
+    "version": "1.0.0",
+    "description": "商品管理软件",
+    "main": "main.py",
+    "scripts": {
+        "start": "python main.py"
+    },
+    "requirements": [
+        "PyQt6>=6.4.0",
+        "qt-material>=2.1.0"
+    ]
+}
+PyQt6~=6.11.0
+QDarkStyle~=3.2.3
+openpyxl==3.1.5
