@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QInputDialog, QWidget, QCheckBox
 )
 from PyQt6.QtCore import Qt, pyqtSlot
-from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize
+from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
 
@@ -386,6 +386,7 @@ class TransDialog(QDialog):
         self.accept()
 
     def _build_print_lines(self, data):
+
         total = data["quantity"] * data["price"]
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         rows = [
@@ -425,6 +426,7 @@ class TransDialog(QDialog):
         return rows
 
     def _print_lines(self, printer, lines):
+
         painter = QPainter()
         if not painter.begin(printer):
             return
@@ -790,157 +792,128 @@ class SellMultipleDialog(QDialog):
 
     # ----- Print -----
     def _print_lines(self, printer, rows, footer_text=""):
-        painter = QPainter()
-        if not painter.begin(printer):
-            return
         try:
             page_rect = printer.pageRect(QPrinter.Unit.Point)
-            dpi = printer.resolution()
-            pt_to_px = dpi / 72.0
-
-            def to_px_x(x_pt):
-                return int(x_pt * pt_to_px)
-
-            def to_px_y(y_pt):
-                return int(y_pt * pt_to_px)
-
             page_w = page_rect.width()
-            content_w = 490.0
-            left = (page_w - content_w) / 2.0
-            line_h = 26.0
-            y = 40.0
-
-            font = QFont("Microsoft YaHei", 9)
-            font_b = QFont("Microsoft YaHei", 10, QFont.Weight.Bold)
-            font_t = QFont("Microsoft YaHei", 15, QFont.Weight.Bold)
-            font_s = QFont("Microsoft YaHei", 8)
-
-            # 5-column table: 商品名称 | 型号 | 单价 | 数量 | 合计
-            col_w = [150.0, 110.0, 80.0, 60.0, 90.0]
-            total_w = sum(col_w)
-            tbl_left = (page_w - total_w) / 2.0
-
-            def center_text(txt, x, y, f):
-                painter.setFont(f)
-                fm = painter.fontMetrics()
-                painter.drawText(int(x), int(y + fm.ascent()), txt)
-
-            def draw_center(txt, y, f):
-                painter.setFont(f)
-                fm = painter.fontMetrics()
-                fw = fm.width(txt)
-                painter.drawText(int((page_w - fw) / 2.0), int(y + fm.ascent()), txt)
-
+            html = "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            html += "<style>"
+            html += "body { margin: 10pt 12pt; font-family: 'Microsoft YaHei'; font-size: 9pt; }"
+            html += ".title { font-size: 16pt; font-weight: bold; text-align: right; margin: 0 0 2pt 0; }"
+            html += ".policy { font-size: 8pt; color: #333; margin: 0 0 3pt 0; }"
+            html += ".divider { border: none; border-top: 0.5pt solid black; margin: 3pt 0; }"
+            html += ".info-row { margin: 1.5pt 0; }"
+            html += ".main-table { width: 100%; border-collapse: collapse; table-layout: fixed; }"
+            html += ".main-table th { background-color: #d9d9d9; border: 0.5pt solid black; padding: 3pt; text-align: center; font-weight: bold; }"
+            html += ".main-table td { border: 0.5pt solid black; padding: 2pt; text-align: center; }"
+            html += ".thanks { text-align: center; font-weight: bold; font-size: 11pt; margin: 6pt 0 2pt 0; }"
+            html += ".footer { font-size: 8pt; margin: 2pt 0; }"
+            html += "</style></head><body>"
+            left_col = ""
+            right_col = ""
+            table_open = False
+            thanks_text = ""
+            footer_lines = []
             for kind, data in rows:
                 if kind == "title":
-                    draw_center(data, y, font_t)
-                    y += line_h * 2.0
-                elif kind == "field2":
-                    painter.setFont(font)
-                    fm = painter.fontMetrics()
-                    col_w3 = content_w / 3.0
-                    for i in range(3):
-                        lbl = data[i * 2]
-                        val = str(data[i * 2 + 1])
-                        painter.drawText(int(left + i * col_w3), int(y + fm.ascent()), lbl + ": " + val)
-                    y += line_h
+                    html += "<p class='title'>{}</p>".format(data)
+                elif kind == "policy":
+                    html += "<p class='policy'>{}</p>".format(data)
                 elif kind == "sep":
-                    painter.drawLine(to_px_x(left), to_px_y(y),
-                                     to_px_x(left + content_w), to_px_y(y))
-                    y += line_h
+                    html += "<hr class='divider' />"
+                elif kind == "field2":
+                    lbl1, val1, lbl2, val2, lbl3, val3 = data[0], data[1], data[2], data[3], data[4], data[5]
+                    if lbl1: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl1, val1)
+                    if lbl2: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl2, val2)
+                    if lbl3: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl3, val3)
+                elif kind == "field_right":
+                    lbl, val = data
+                    right_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl, val)
+                elif kind == "field_full":
+                    lbl, val = data
+                    left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl, val)
                 elif kind == "th":
-                    fm = painter.fontMetrics(font_b)
-                    # Top border
-                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
-                                     to_px_x(tbl_left + total_w), to_px_y(y))
-                    y += 4
-                    x = tbl_left
-                    for hdr, cw in zip(data, col_w):
-                        painter.setFont(font_b)
-                        fm = painter.fontMetrics()
-                        fw = fm.width(hdr)
-                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), hdr)
-                        x += cw
-                    y += line_h
-                    # Header bottom line
-                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
-                                     to_px_x(tbl_left + total_w), to_px_y(y))
+                    if table_open:
+                        html += "</table>"
+                    html += "<table class='main-table'>"
+                    html += "<tr>"
+                    for h in data:
+                        html += "<th>{}</th>".format(h)
+                    html += "</tr>"
+                    table_open = True
                 elif kind == "row":
-                    fm = painter.fontMetrics(font)
-                    # Left border
-                    painter.drawLine(to_px_x(tbl_left), to_px_y(y - fm.ascent() + 4),
-                                     to_px_x(tbl_left), to_px_y(y + line_h - fm.ascent()))
-                    x = tbl_left
-                    for txt, cw in zip(data, col_w):
-                        painter.setFont(font)
-                        fm = painter.fontMetrics()
-                        fw = fm.width(str(txt))
-                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), str(txt))
-                        x += cw
-                    # Right border
-                    painter.drawLine(to_px_x(tbl_left + total_w), to_px_y(y - fm.ascent() + 4),
-                                     to_px_x(tbl_left + total_w), to_px_y(y + line_h - fm.ascent()))
-                    y += line_h
+                    html += "<tr>"
+                    for txt in data:
+                        html += "<td>{}</td>".format(txt)
+                    html += "</tr>"
                 elif kind == "total_row":
-                    fm = painter.fontMetrics(font_b)
-                    x = tbl_left
-                    for txt, cw in zip(data, col_w):
-                        painter.setFont(font_b)
-                        fm = painter.fontMetrics()
-                        fw = fm.width(str(txt)) if txt else 0
-                        painter.drawText(int(x + (cw - fw) / 2.0), int(y + fm.ascent()), str(txt))
-                        x += cw
-                    y += line_h
-                    # Bottom border
-                    painter.drawLine(to_px_x(tbl_left), to_px_y(y),
-                                     to_px_x(tbl_left + total_w), to_px_y(y))
+                    html += "<tr>"
+                    for txt in data:
+                        html += "<td style='font-weight:bold;'>{}</td>".format(txt)
+                    html += "</tr></table>"
+                    table_open = False
                 elif kind == "thanks":
-                    draw_center(data, y, font_b)
-                    y += line_h * 2.0
+                    thanks_text = data
                 elif kind == "footer":
-                    draw_center(data, y, font_s)
-            painter.end()
+                    footer_lines = data
+            html += "<table style='width:100%;border-collapse:collapse;'><tr>"
+            html += "<td style='width:50%;vertical-align:top;padding:0 4pt 0 0;'>{}</td>".format(left_col)
+            html += "<td style='width:50%;vertical-align:top;padding:0 0 0 4pt;'>{}</td>".format(right_col)
+            html += "</tr></table>"
+            if thanks_text:
+                html += "<p class='thanks'>{}</p>".format(thanks_text)
+            if footer_lines:
+                for line in footer_lines:
+                    html += "<p class='footer'>{}</p>".format(line)
+            html += "</body></html>"
+            doc = QTextDocument()
+            doc.setHtml(html)
+            doc.setPageSize(page_rect.size())
+            painter = QPainter()
+            if not painter.begin(printer):
+                return
+            try:
+                painter.setFont(QFont("Microsoft YaHei", 9))
+                doc.drawContents(painter)
+            finally:
+                painter.end()
         except Exception as e:
-            painter.end()
-            raise RuntimeError(f"打印出错: {e}")
-
+            raise RuntimeError("打印出错: {}".format(e))
 
     def _build_print_lines(self, items, customer, now_str):
         total = sum(item["quantity"] * item["product"]["price"] for item in items)
-        rows = [
-            ("title", "【商品销货单】"),
-            ("sep", None),
-            ("field2", ("客户", customer.get("name", "—"), "销售编号", customer.get("sale_no", "—"), "电话", customer.get("phone", "—"))),
-            ("field2", ("地址", customer.get("address", "—"), "日期", now_str[:10], "", "")),
-        ]
         pay_status = customer.get("payment_status", "付全款")
-        if pay_status == "部分付款":
-            paid = customer.get("paid_amount", 0)
-            rows.append(("field2", (
-                "付款情况", pay_status,
-                "实付金额", f"¥{paid:.2f}",
-                "未付", f"¥{total - paid:.2f}"
-            )))
-        else:
-            rows.append(("field2", (
-                "付款情况", pay_status,
-                "合计", f"¥{total:.2f}",
-                "", ""
-            )))
-        rows.append(("sep", None))
-        rows.append(("th", ["商品名称", "型号", "单价", "数量", "合计"]))
+        paid = customer.get("paid_amount", 0)
+        rows = [
+            ("title", "【商品销售货单】"),
+            ("policy", "退货说明：没有同批次同色号的不收，泡水、沾水的不收，破损的不收。"),
+            ("sep", None),
+            ("field2", (
+                "客户", customer.get("name", "—"),
+                "电话", customer.get("phone", "—"),
+                "日期时间", now_str
+            )),
+            ("field_full", ("付款情况", pay_status)),
+            ("field_full", ("未付金额", "¥{:.2f}".format(total - paid))),
+            ("field_right", ("销售编号", customer.get("sale_no", "—"))),
+            ("field_right", ("地址", customer.get("address", "—"))),
+            ("field_right", ("摘要", "")),
+            ("field_right", ("实付金额", "¥{:.2f}".format(paid))),
+            ("sep", None),
+            ("th", ["商品名称", "型号", "单价", "数量", "合计"]),
+        ]
         for item in items:
             p = item["product"]
             unit_price = item["product"]["price"]
             amount = item["quantity"] * unit_price
-            rows.append(("row", (p["name"], p.get("model", "—")[:12], f"¥{unit_price:.2f}", str(item["quantity"]), f"¥{amount:.2f}")))
-        rows.append(("total_row", ("", "", "", "合计", f"¥{total:.2f}")))
+            rows.append(("row", (p["name"], p.get("model", "—")[:12], "¥{:.2f}".format(unit_price), str(item["quantity"]), "¥{:.2f}".format(amount))))
+        rows.append(("total_row", ("", "", "", "合计", "¥{:.2f}".format(total))))
         rows.append(("thanks", "谢谢惠顾！"))
-        footer = customer.get("phone", "")
-        if footer:
-            rows.append(("footer", footer))
+        rows.append(("footer", [
+            "电话: 18697706599 / 13584206088",
+            "一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖",
+            "二店: 河南省信阳市固始县五里村312国道边",
+        ]))
         return rows
-
 
     def do_print(self, items, customer):
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
