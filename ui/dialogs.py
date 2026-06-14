@@ -7,8 +7,8 @@ from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
     QInputDialog, QWidget, QCheckBox
 )
-from PyQt6.QtCore import Qt, pyqtSlot
-from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat
+from PyQt6.QtCore import Qt, pyqtSlot, QSizeF, QMarginsF
+from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
 
@@ -433,6 +433,7 @@ class TransDialog(QDialog):
 
         font_body = QFont("Microsoft YaHei", 9)
         font_title = QFont("Microsoft YaHei", 14)
+        painter.setFont(font_body)
         fm = painter.fontMetrics()
         line_h = fm.descent() + fm.ascent() + 5
         page_w = int(printer.pageRect(QPrinter.Unit.Point).width())
@@ -791,129 +792,295 @@ class SellMultipleDialog(QDialog):
             }
 
     # ----- Print -----
-    def _print_lines(self, printer, rows, footer_text=""):
-        try:
-            page_rect = printer.pageRect(QPrinter.Unit.Point)
-            page_w = page_rect.width()
-            html = "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-            html += "<style>"
-            html += "body { margin: 10pt 12pt; font-family: 'Microsoft YaHei'; font-size: 9pt; }"
-            html += ".title { font-size: 16pt; font-weight: bold; text-align: right; margin: 0 0 2pt 0; }"
-            html += ".policy { font-size: 8pt; color: #333; margin: 0 0 3pt 0; }"
-            html += ".divider { border: none; border-top: 0.5pt solid black; margin: 3pt 0; }"
-            html += ".info-row { margin: 1.5pt 0; }"
-            html += ".main-table { width: 100%; border-collapse: collapse; table-layout: fixed; }"
-            html += ".main-table th { background-color: #d9d9d9; border: 0.5pt solid black; padding: 3pt; text-align: center; font-weight: bold; }"
-            html += ".main-table td { border: 0.5pt solid black; padding: 2pt; text-align: center; }"
-            html += ".thanks { text-align: center; font-weight: bold; font-size: 11pt; margin: 6pt 0 2pt 0; }"
-            html += ".footer { font-size: 8pt; margin: 2pt 0; }"
-            html += "</style></head><body>"
-            left_col = ""
-            right_col = ""
-            table_open = False
-            thanks_text = ""
-            footer_lines = []
-            for kind, data in rows:
-                if kind == "title":
-                    html += "<p class='title'>{}</p>".format(data)
-                elif kind == "policy":
-                    html += "<p class='policy'>{}</p>".format(data)
-                elif kind == "sep":
-                    html += "<hr class='divider' />"
-                elif kind == "field2":
-                    lbl1, val1, lbl2, val2, lbl3, val3 = data[0], data[1], data[2], data[3], data[4], data[5]
-                    if lbl1: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl1, val1)
-                    if lbl2: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl2, val2)
-                    if lbl3: left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl3, val3)
-                elif kind == "field_right":
-                    lbl, val = data
-                    right_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl, val)
-                elif kind == "field_full":
-                    lbl, val = data
-                    left_col += "<div class='info-row'><b>{}:</b> {}</div>".format(lbl, val)
-                elif kind == "th":
-                    if table_open:
-                        html += "</table>"
-                    html += "<table class='main-table'>"
-                    html += "<tr>"
-                    for h in data:
-                        html += "<th>{}</th>".format(h)
-                    html += "</tr>"
-                    table_open = True
-                elif kind == "row":
-                    html += "<tr>"
-                    for txt in data:
-                        html += "<td>{}</td>".format(txt)
-                    html += "</tr>"
-                elif kind == "total_row":
-                    html += "<tr>"
-                    for txt in data:
-                        html += "<td style='font-weight:bold;'>{}</td>".format(txt)
-                    html += "</tr></table>"
-                    table_open = False
-                elif kind == "thanks":
-                    thanks_text = data
-                elif kind == "footer":
-                    footer_lines = data
-            html += "<table style='width:100%;border-collapse:collapse;'><tr>"
-            html += "<td style='width:50%;vertical-align:top;padding:0 4pt 0 0;'>{}</td>".format(left_col)
-            html += "<td style='width:50%;vertical-align:top;padding:0 0 0 4pt;'>{}</td>".format(right_col)
-            html += "</tr></table>"
-            if thanks_text:
-                html += "<p class='thanks'>{}</p>".format(thanks_text)
-            if footer_lines:
-                for line in footer_lines:
-                    html += "<p class='footer'>{}</p>".format(line)
-            html += "</body></html>"
-            doc = QTextDocument()
-            doc.setHtml(html)
-            doc.setPageSize(page_rect.size())
-            painter = QPainter()
-            if not painter.begin(printer):
-                return
-            try:
-                painter.setFont(QFont("Microsoft YaHei", 9))
-                doc.drawContents(painter)
-            finally:
-                painter.end()
-        except Exception as e:
-            raise RuntimeError("打印出错: {}".format(e))
+    # 模板按项目根目录下 销售打印.jpg 设计:
+    #   头部:[Logo] [退货说明]              [【商品销货单】]
+    #   分隔线
+    #   双列信息区(左:客户/电话/日期时间/付款情况/未付金额  右:销售编号/地址/摘要/实付金额)
+    #   商品表(5列带边框)
+    #   居中"谢谢惠顾!"
+    #   分隔线
+    #   页脚(电话 / 一店 / 二店)
+    def _get_logo_url(self):
+        """返回 logo 文件的 file:/// URL。兼容 PyInstaller 打包路径,找不到返回空串。"""
+        import sys
+        if getattr(sys, "frozen", False):
+            base = sys._MEIPASS
+        else:
+            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(base, "resources", "icons", "logo.png")
+        if not os.path.exists(path):
+            return ""
+        return "file:///" + path.replace("\\", "/")
 
-    def _build_print_lines(self, items, customer, now_str):
+    def _build_print_html(self, items, customer, now_str):
+        """按 销售打印.jpg 模板生成销货单 HTML。"""
         total = sum(item["quantity"] * item["product"]["price"] for item in items)
         pay_status = customer.get("payment_status", "付全款")
-        paid = customer.get("paid_amount", 0)
-        rows = [
-            ("title", "【商品销售货单】"),
-            ("policy", "退货说明：没有同批次同色号的不收，泡水、沾水的不收，破损的不收。"),
-            ("sep", None),
-            ("field2", (
-                "客户", customer.get("name", "—"),
-                "电话", customer.get("phone", "—"),
-                "日期时间", now_str
-            )),
-            ("field_full", ("付款情况", pay_status)),
-            ("field_full", ("未付金额", "¥{:.2f}".format(total - paid))),
-            ("field_right", ("销售编号", customer.get("sale_no", "—"))),
-            ("field_right", ("地址", customer.get("address", "—"))),
-            ("field_right", ("摘要", "")),
-            ("field_right", ("实付金额", "¥{:.2f}".format(paid))),
-            ("sep", None),
-            ("th", ["商品名称", "型号", "单价", "数量", "合计"]),
+        paid = float(customer.get("paid_amount", 0) or 0)
+
+        # 付款状态决定金额展示
+        if pay_status == "付全款":
+            paid = total
+            unpaid = 0.0
+            show_paid, show_unpaid = True, False
+        elif pay_status == "未付款":
+            paid = 0.0
+            unpaid = total
+            show_paid, show_unpaid = False, True
+        else:  # 部分付款
+            unpaid = max(0.0, total - paid)
+            show_paid, show_unpaid = True, True
+
+        left_fields = [
+            ("客户", customer.get("name") or "—"),
+            ("电话", customer.get("phone") or "—"),
+            ("日期时间", now_str),
+            ("付款情况", pay_status),
         ]
+        if show_unpaid:
+            left_fields.append(("未付金额", "¥{:.2f}".format(unpaid)))
+
+        right_fields = [
+            ("销售编号", customer.get("sale_no") or "—"),
+            ("地址", customer.get("address") or "—"),
+            ("摘要", ""),
+        ]
+        if show_paid:
+            right_fields.append(("实付金额", "¥{:.2f}".format(paid)))
+
+        def render_col(fields):
+            return "".join(
+                "<div class='info-row'><b>{}:</b> {}</div>".format(k, v)
+                for k, v in fields
+            )
+
+        # 商品行 —— td 用内联 style 画边框(QTextDocument 对 class border 不稳)
+        cell_style = "border:1pt solid black; padding:2.5pt 2pt; text-align:center;"
+        item_rows_html = ""
         for item in items:
             p = item["product"]
-            unit_price = item["product"]["price"]
+            unit_price = p["price"]
             amount = item["quantity"] * unit_price
-            rows.append(("row", (p["name"], p.get("model", "—")[:12], "¥{:.2f}".format(unit_price), str(item["quantity"]), "¥{:.2f}".format(amount))))
-        rows.append(("total_row", ("", "", "", "合计", "¥{:.2f}".format(total))))
-        rows.append(("thanks", "谢谢惠顾！"))
-        rows.append(("footer", [
-            "电话: 18697706599 / 13584206088",
-            "一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖",
-            "二店: 河南省信阳市固始县五里村312国道边",
-        ]))
-        return rows
+            item_rows_html += (
+                "<tr>"
+                "<td style='" + cell_style + "'>{name}</td>"
+                "<td style='" + cell_style + "'>{model}</td>"
+                "<td style='" + cell_style + "'>¥{price:.2f}</td>"
+                "<td style='" + cell_style + "'>{qty}</td>"
+                "<td style='" + cell_style + "'>¥{amount:.2f}</td>"
+                "</tr>"
+            ).format(
+                name=p["name"],
+                model=(p.get("model") or "—"),
+                price=unit_price,
+                qty=item["quantity"],
+                amount=amount,
+            )
+
+        logo_url = self._get_logo_url()
+        # logo 缩到 1/2:原 72x72 → 36x36
+        logo_html = "<img src='" + logo_url + "' width='36' height='36' />" if logo_url else ""
+
+        # 用字符串拼接而非 .format(),避免 CSS 中的 { } 被当成占位符抛 KeyError。
+        # body padding 控视觉留白(不能用 painter translate 控,QPainter 走设备像素)。
+        css = (
+            "<style>"
+            "  body { font-family: 'Microsoft YaHei'; font-size: 5pt; margin: 0; padding: 5mm 7mm; }"
+            # 顶部:logo 单独一行,右移
+            "  .logo { margin: 0 0 3pt 18mm; }"
+            # 退货说明:独立一行,在标题上方,与 logo 同右移量对齐
+            "  .policy { font-size: 4pt; color: #333; margin: 0 0 4pt 18mm; text-align: left; }"
+            # 标题:居中,大字,加粗
+            "  .title { font-size: 12pt; font-weight: bold; text-align: center; margin: 0 0 2pt 0; }"
+            # 横线分隔
+            "  .divider { border: none; border-top: 0.6pt solid black; margin: 3pt 0; }"
+            # 双栏信息:100% 宽;第1列左边空 4em(4 个字符宽),第2列从中线再右移 2em
+            "  .info { width: 100%; margin: 2pt 0; border-collapse: collapse; }"
+            "  .info td { vertical-align: top; padding: 0 4pt; width: 50%; }"
+            "  .info td.lcol { padding-left: 4em; padding-right: 4pt; }"
+            "  .info td.rcol { padding-left: 2em; }"
+            "  .info-row { margin: 1pt 0; text-align: left; }"
+            # 商品表:98% 宽,水平居中。边框走每个 cell 的内联 style(QTextDocument 对 class border 不稳)
+            "  .main-table { width: 98%; margin: 2pt auto 3pt auto; border-collapse: collapse; table-layout: fixed; }"
+            "  .thanks { text-align: center; font-weight: bold; font-size: 8pt; margin: 5pt 0 3pt 0; }"
+            # 页脚:居中,6 号字
+            "  .footer { font-size: 6pt; margin: 2pt 0; text-align: center; }"
+            "</style>"
+        )
+
+        # 顶部三块:logo / 退货说明 / 标题 —— 各自独立一行
+        top_html = (
+            "<div class='logo'>" + logo_html + "</div>"
+            "<p class='policy'>退货说明:没有同批次同色号的不收,泡水、沾水的不收,破损的不收。</p>"
+            "<h1 class='title'>【商品销货单】</h1>"
+        )
+
+        # 双栏信息(整张表 100% 宽,第1列 0~50% 撑满,第2列从中线开始)
+        info_html = (
+            "<table class='info'><tr>"
+            "<td class='lcol'>" + render_col(left_fields) + "</td>"
+            "<td class='rcol'>" + render_col(right_fields) + "</td>"
+            "</tr></table>"
+        )
+
+        # 商品表 —— 边框用内联 style 直接写在每个 th/td 上。
+        # 原因:QTextDocument 对 class 形式的 border CSS 支持不稳(多次验证不画),
+        # 内联 style 走 Qt HTML parser 的另一条路径,边框能稳定画出来。
+        main_table_html = (
+            "<table class='main-table' cellspacing='0' cellpadding='0'>"
+            "<tr>"
+            "<th style='width:30%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>商品名称</th>"
+            "<th style='width:20%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>型号</th>"
+            "<th style='width:18%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>单价</th>"
+            "<th style='width:12%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>数量</th>"
+            "<th style='width:20%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>合计</th>"
+            "</tr>"
+            + item_rows_html +
+            "</table>"
+        )
+
+        footer_html = (
+            "<p class='thanks'>谢谢惠顾!</p>"
+            "<p class='footer'>☎ 电话: 18697706599 / 13584206088</p>"
+            "<p class='footer'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
+            "<p class='footer'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
+        )
+
+        # 整体:顶部三块 → 横线 → 双栏信息 → 横线 → 表格 → 谢谢惠顾 → 横线 → 页脚
+        return (
+            "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            + css +
+            "</head><body>"
+            + top_html
+            + "<hr class='divider' />"
+            + info_html
+            + "<hr class='divider' />"
+            + "[[TABLE_PLACEHOLDER]]"
+            + footer_html +
+            "</body></html>"
+        ), items
+
+    def _render_html(self, printer, parts):
+        """把模板渲染到 printer。
+
+        关键点(踩过三次坑才摸清):
+        1) QPainter.begin(printer) 后,默认 1 单位 = 1 device pixel(1200 DPI)。
+        2) QTextDocument 按 point 排版,期望 painter 1 单位 = 1 point。
+        3) drawContents 不会自动缩放!所以文档被画成 1/16.67 大小,挤在左上角。
+        4) 解法:painter.setWindow(0, 0, page_w_pt, page_h_pt),让 Qt 自动算缩放。
+        5) 视觉边距由 CSS body padding 控,不在 printer / painter 层做。
+        6) QTextDocument 的 HTML 解析器对表格 CSS border 支持极差(各种试法都不画),
+           所以商品表用 QTextTable 原生 API 构建,HTML 只负责非表格部分。
+        """
+        html, items = parts
+        page_rect = printer.pageRect(QPrinter.Unit.Point)
+        page_w = page_rect.width()
+        page_h = page_rect.height()
+        if page_w <= 0:
+            page_w, page_h = 595, 842
+
+        doc = QTextDocument()
+        doc.setTextWidth(page_w)
+        doc.setPageSize(QSizeF(page_w, page_h))
+
+        cursor = QTextCursor(doc)
+
+        # 1) 把 HTML 切成两段:placeholder 之前(含上半部分 + 表格前的横线) 和之后(页脚)
+        head_html, _, tail_html = html.partition("[[TABLE_PLACEHOLDER]]")
+        cursor.insertHtml(head_html)
+        # 2) 用 QTextTable API 插入商品表(边框、背景、对齐由 Qt 原生 API 控)
+        self._insert_product_table(cursor, items)
+        # 3) 重置 cursor 到文档末尾,再插页脚(避免 cell cursor 位置错乱)
+        cursor = QTextCursor(doc)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertHtml(tail_html)
+
+        painter = QPainter()
+        if not painter.begin(printer):
+            return
+        try:
+            painter.setWindow(0, 0, int(page_w), int(page_h))
+            painter.translate(-page_rect.x(), -page_rect.y())
+            doc.drawContents(painter)
+        finally:
+            painter.end()
+
+    def _insert_product_table(self, cursor, items):
+        """用 QTextTable + QTextTableFormat 构建商品表(绕开 QTextDocument CSS border 失效)。
+
+        关键:不用 cursor.movePosition(NextCell) 跨 cell 写(那会让 cursor 跳到不可预期位置),
+        而是每个 cell 独立用 cell.firstCursorPosition() 拿 cursor 写,稳定可靠。
+        """
+        from PyQt6.QtGui import (
+            QTextTableFormat, QTextTableCellFormat, QTextLength, QTextCharFormat,
+            QTextBlockFormat, QTextFrameFormat, QBrush, QColor,
+        )
+        from PyQt6.QtCore import Qt
+        n_cols = 5
+        n_rows = 1 + len(items)
+        border_brush = QBrush(QColor("black"))
+
+        # 表格级格式
+        tf = QTextTableFormat()
+        tf.setBorder(1.5)
+        tf.setBorderBrush(border_brush)
+        tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        tf.setCellSpacing(0)
+        tf.setCellPadding(3)
+        tf.setWidth(QTextLength(QTextLength.Type.PercentageLength, 98))
+        tf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        col_widths = [30, 20, 18, 12, 20]
+        tf.setColumnWidthConstraints(
+            [QTextLength(QTextLength.Type.PercentageLength, w) for w in col_widths]
+        )
+
+        table = cursor.insertTable(n_rows, n_cols, tf)
+
+        def write_cell(cell, text, *, bold=False, bg=None, border_w=1, pad=2.5, font_pt=6):
+            """设 cell 格式(背景/边框) + 居中 block + 写文字(可选加粗 + 字号)。"""
+            tcf = QTextTableCellFormat()
+            if bg:
+                tcf.setBackground(QColor(bg))
+            tcf.setBorder(border_w)
+            tcf.setBorderBrush(border_brush)
+            tcf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            tcf.setPadding(pad)
+            cell.setFormat(tcf)
+            cc = cell.firstCursorPosition()
+            # 显式设字号(避免继承 body 的小号字)
+            cf = QTextCharFormat()
+            if bold:
+                cf.setFontWeight(700)
+            if font_pt:
+                from PyQt6.QtGui import QFont
+                f = QFont("Microsoft YaHei")
+                f.setPointSize(font_pt)
+                cf.setFont(f)
+            cc.insertText(text, cf)
+            # 写完后再改 block 对齐(作用在已有 block 上,不会创建新 block)
+            cc2 = cell.firstCursorPosition()
+            bf = QTextBlockFormat()
+            bf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            cc2.setBlockFormat(bf)
+
+        # 表头:灰底,加粗,1.5pt 边框
+        for c, h in enumerate(["商品名称", "型号", "单价", "数量", "合计"]):
+            write_cell(table.cellAt(0, c), h, bold=True, bg="#d9d9d9", border_w=1.5, pad=3)
+
+        # 数据行:白底,普通字,1pt 边框
+        for r, item in enumerate(items, 1):
+            p = item["product"]
+            unit_price = p["price"]
+            amount = item["quantity"] * unit_price
+            values = [
+                p["name"],
+                p.get("model") or "—",
+                "¥{:.2f}".format(unit_price),
+                str(item["quantity"]),
+                "¥{:.2f}".format(amount),
+            ]
+            for c, v in enumerate(values):
+                write_cell(table.cellAt(r, c), v, bold=False, border_w=1, pad=2.5)
 
     def do_print(self, items, customer):
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -921,7 +1088,7 @@ class SellMultipleDialog(QDialog):
         dlg = QPrintDialog(printer)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             try:
-                self._print_lines(printer, self._build_print_lines(items, customer, now_str))
+                self._render_html(printer, self._build_print_html(items, customer, now_str))
             except Exception as e:
                 QMessageBox.warning(self, "打印失败", f"打印时出错:\n{e}")
             else:

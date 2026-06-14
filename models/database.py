@@ -117,19 +117,32 @@ def get_products_by_category(category):
 def record_transaction(pid, pname, pmodel, typ, qty, price, operator,
                        customer_name="", customer_address="", customer_phone="",
                        payment_status="", paid_amount=0, sale_no=""):
+    """记录一笔交易并同步库存。
+
+    卖出时若库存不足,抛 ValueError,流水和库存均不写入。
+    INSERT + UPDATE 放在同一事务中,任一失败整体回滚。
+    """
     conn = get_connection()
-    conn.execute("""
-        INSERT INTO transactions (product_id,product_name,product_model,type,quantity,price,operator,
-        customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-    """, (pid,pname,pmodel,typ,qty,price,operator,
-          customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no))
-    if typ == "buy":
-        conn.execute("UPDATE products SET stock=stock+? WHERE id=?", (qty,pid))
-    else:
-        conn.execute("UPDATE products SET stock=stock-?,sold=sold+? WHERE id=?", (qty,qty,pid))
-    conn.commit()
-    conn.close()
+    try:
+        if typ == "sell":
+            row = conn.execute("SELECT stock FROM products WHERE id=?", (pid,)).fetchone()
+            if row is None:
+                raise ValueError(f"商品 id={pid} 不存在")
+            if row["stock"] < qty:
+                raise ValueError(f"库存不足:当前 {row['stock']},需要 {qty}")
+        with conn:  # 自动 commit/rollback,保证流水与库存原子更新
+            conn.execute("""
+                INSERT INTO transactions (product_id,product_name,product_model,type,quantity,price,operator,
+                customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (pid,pname,pmodel,typ,qty,price,operator,
+                  customer_name,customer_address,customer_phone,payment_status,paid_amount,sale_no))
+            if typ == "buy":
+                conn.execute("UPDATE products SET stock=stock+? WHERE id=?", (qty,pid))
+            else:
+                conn.execute("UPDATE products SET stock=stock-?,sold=sold+? WHERE id=?", (qty,qty,pid))
+    finally:
+        conn.close()
 
 def fix_transaction(tid, new_qty):
     conn = get_connection()

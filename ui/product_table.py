@@ -275,25 +275,30 @@ class ProductTable(QWidget):
         if dlg.exec():
             selected = dlg.get_selected()
             customer = dlg.get_customer()
-            for item in selected:
-                p = item["product"]
-                qty = item["quantity"]
-                price = item.get("price", p["price"])
-                if trans_type == "buy":
-                    record_transaction(p["id"], p["name"], p.get("model", ""),
-                                      trans_type, qty, price, self.current_user["username"],
-                                      "", "", "", "", 0, "")
-                else:
-                    record_transaction(p["id"], p["name"], p.get("model", ""),
-                                      trans_type, qty, price, self.current_user["username"],
-                                      customer["name"], customer["address"], customer["phone"],
-                                      customer.get("payment_status", "付全款"),
-                                      customer.get("paid_amount", 0),
-                                      customer.get("sale_no", ""))
-                    # Print
-                    dlg.do_print(selected, customer)
-                    self.load_data()
-                    return
+            # 先把所有交易写完,再统一打印一次。
+            # 旧版把 do_print/return 放在循环内,导致多项时只处理首项就退出。
+            try:
+                for item in selected:
+                    p = item["product"]
+                    qty = item["quantity"]
+                    price = item.get("price", p["price"])
+                    if trans_type == "buy":
+                        record_transaction(p["id"], p["name"], p.get("model", ""),
+                                          trans_type, qty, price, self.current_user["username"],
+                                          "", "", "", "", 0, "")
+                    else:
+                        record_transaction(p["id"], p["name"], p.get("model", ""),
+                                          trans_type, qty, price, self.current_user["username"],
+                                          customer["name"], customer["address"], customer["phone"],
+                                          customer.get("payment_status", "付全款"),
+                                          customer.get("paid_amount", 0),
+                                          customer.get("sale_no", ""))
+            except ValueError as e:
+                QMessageBox.warning(self, "交易失败", str(e))
+                self.load_data()
+                return
+            if trans_type == "sell" and selected:
+                dlg.do_print(selected, customer)
             self.load_data()
 
     def show_records(self, product):
@@ -310,14 +315,19 @@ class ProductTable(QWidget):
         if dlg.exec():
             selected = dlg.get_selected()
             customer = dlg.get_customer()
-            for item in selected:
-                p = item["product"]
-                record_transaction(p["id"], p["name"], p.get("model", ""),
-                                   "sell", item["quantity"], p["price"],
-                                   self.current_user["username"],
-                                   customer["name"], customer["address"], customer["phone"],
-                                   customer.get("payment_status", "付全款"),
-                                   customer.get("paid_amount", 0),
-                                   customer.get("sale_no", ""))
+            try:
+                for item in selected:
+                    p = item["product"]
+                    record_transaction(p["id"], p["name"], p.get("model", ""),
+                                       "sell", item["quantity"], p["price"],
+                                       self.current_user["username"],
+                                       customer["name"], customer["address"], customer["phone"],
+                                       customer.get("payment_status", "付全款"),
+                                       customer.get("paid_amount", 0),
+                                       customer.get("sale_no", ""))
+            except ValueError as e:
+                QMessageBox.warning(self, "交易失败", str(e))
+                self.load_data()
+                return
             dlg.do_print(selected, customer)
             self.load_data()

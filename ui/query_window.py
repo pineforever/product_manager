@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QDateEdit, QToolBar, QMessageBox, QCheckBox, QWidget
 )
 from PyQt6.QtCore import Qt, QDate, QSize
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtGui import QFont, QPixmap, QFontMetrics
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
 try:
@@ -523,18 +523,6 @@ class TransactionQueryWindow(QDialog):
 
             painter.end()
         except Exception as e:
-            import traceback
-            try:
-                painter.end()
-            except:
-                pass
-            raise RuntimeError(f"打印失败:\n{e}\n{traceback.format_exc()}") from e
-            import traceback
-            try:
-                painter.end()
-            except:
-                pass
-            raise RuntimeError(f"打印失败:\n{e}\n{traceback.format_exc()}") from e
             import traceback
             try:
                 painter.end()
