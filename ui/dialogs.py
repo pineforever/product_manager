@@ -886,33 +886,34 @@ class SellMultipleDialog(QDialog):
         css = (
             "<style>"
             "  body { font-family: 'Microsoft YaHei'; font-size: 5pt; margin: 0; padding: 5mm 7mm; }"
-            # 顶部:logo 单独一行,右移
-            "  .logo { margin: 0 0 3pt 18mm; }"
-            # 退货说明:独立一行,在标题上方,与 logo 同右移量对齐
-            "  .policy { font-size: 4pt; color: #333; margin: 0 0 4pt 18mm; text-align: left; }"
+            # 顶部:logo 单独一行,再右移
+            "  .logo { margin: 0 0 3pt 22mm; }"
+            # 退货说明:在 logo 下方、标题上方(明确顺序)
+            "  .policy { font-size: 4pt; color: #333; margin: 0 0 6pt 22mm; text-align: left; }"
             # 标题:居中,大字,加粗
             "  .title { font-size: 12pt; font-weight: bold; text-align: center; margin: 0 0 2pt 0; }"
-            # 横线分隔
-            "  .divider { border: none; border-top: 0.6pt solid black; margin: 3pt 0; }"
+            # 横线分隔(虚线)
+            "  .divider { border: none; border-top: 0.6pt dashed black; margin: 3pt 0; }"
             # 双栏信息:100% 宽;第1列左边空 4em(4 个字符宽),第2列从中线再右移 2em
             "  .info { width: 100%; margin: 2pt 0; border-collapse: collapse; }"
-            "  .info td { vertical-align: top; padding: 0 4pt; width: 50%; }"
+            "  .info td { vertical-align: top; padding: 0 4pt; width: 50%; font-size: 6pt; }"
             "  .info td.lcol { padding-left: 4em; padding-right: 4pt; }"
             "  .info td.rcol { padding-left: 2em; }"
             "  .info-row { margin: 1pt 0; text-align: left; }"
             # 商品表:98% 宽,水平居中。边框走每个 cell 的内联 style(QTextDocument 对 class border 不稳)
             "  .main-table { width: 98%; margin: 2pt auto 3pt auto; border-collapse: collapse; table-layout: fixed; }"
             "  .thanks { text-align: center; font-weight: bold; font-size: 8pt; margin: 5pt 0 3pt 0; }"
-            # 页脚:居中,6 号字
-            "  .footer { font-size: 6pt; margin: 2pt 0; text-align: center; }"
+            # 页脚:居中,6 号字,行间距 1pt(原 2pt 的一半)
+            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: center; }"
             "</style>"
         )
 
         # 顶部三块:logo / 退货说明 / 标题 —— 各自独立一行
+        # 标题和页脚同时加 inline style 兜底,避免 QTextDocument 对 class CSS 不稳导致字号/样式失效。
         top_html = (
             "<div class='logo'>" + logo_html + "</div>"
             "<p class='policy'>退货说明:没有同批次同色号的不收,泡水、沾水的不收,破损的不收。</p>"
-            "<h1 class='title'>【商品销货单】</h1>"
+            "<h1 class='title' style='font-size:12pt; font-weight:bold; text-align:center; margin:0 0 2pt 0;'>【商品销货单】</h1>"
         )
 
         # 双栏信息(整张表 100% 宽,第1列 0~50% 撑满,第2列从中线开始)
@@ -940,10 +941,10 @@ class SellMultipleDialog(QDialog):
         )
 
         footer_html = (
-            "<p class='thanks'>谢谢惠顾!</p>"
-            "<p class='footer'>☎ 电话: 18697706599 / 13584206088</p>"
-            "<p class='footer'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
-            "<p class='footer'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
+            "<p class='thanks' style='text-align:center; font-weight:bold; font-size:8pt; margin:5pt 0 3pt 0;'>谢谢惠顾!</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:center;'>☎ 电话: 18697706599 / 13584206088</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:center;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:center;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
         )
 
         # 整体:顶部三块 → 横线 → 双栏信息 → 横线 → 表格 → 谢谢惠顾 → 横线 → 页脚
@@ -952,9 +953,9 @@ class SellMultipleDialog(QDialog):
             + css +
             "</head><body>"
             + top_html
-            + "<hr class='divider' />"
+            + "<hr class='divider' style='border:none; border-top:0.6pt dashed black; margin:3pt 0;' />"
             + info_html
-            + "<hr class='divider' />"
+            + "<hr class='divider' style='border:none; border-top:0.6pt dashed black; margin:3pt 0;' />"
             + "[[TABLE_PLACEHOLDER]]"
             + footer_html +
             "</body></html>"
