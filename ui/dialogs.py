@@ -903,10 +903,10 @@ class SellMultipleDialog(QDialog):
             "  .info-row { margin: 1pt 0; text-align: left; }"
             # 商品表:98% 宽,水平居中(用 HTML align="center",QTextDocument 不认 margin:auto 居中表)
             "  .main-table { width: 98%; border-collapse: collapse; table-layout: fixed; margin: 2pt 0 3pt 0; }"
-            # 谢谢惠顾:靠左对齐,右移 24em(原 20em + 4em),8 号字
-            "  .thanks { text-align: left; font-weight: bold; font-size: 8pt; margin: 5pt 0 3pt 0; padding-left: 24em; }"
-            # 页脚:靠左对齐,右移 14em(原 10em + 4em),6 号字,行间距 1pt
-            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: left; padding-left: 14em; }"
+            # 谢谢惠顾:靠左对齐,右移 32em(原 24em + 8em),8 号字
+            "  .thanks { text-align: left; font-weight: bold; font-size: 8pt; margin: 5pt 0 3pt 0; padding-left: 32em; }"
+            # 页脚:靠左对齐,右移 22em(原 14em + 8em),6 号字,行间距 1pt
+            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: left; padding-left: 22em; }"
             "</style>"
         )
 
@@ -934,7 +934,8 @@ class SellMultipleDialog(QDialog):
         # 原因:QTextDocument 对 class 形式的 border CSS 支持不稳(多次验证不画),
         # 内联 style 走 Qt HTML parser 的另一条路径,边框能稳定画出来。
         main_table_html = (
-            "<table class='main-table' align='center' cellspacing='0' cellpadding='0'>"
+            # align=center 居中,style='margin-left:4em' 让表格在居中基础上再往右移一点(QTextDocument 对 margin:auto 居中表支持不稳)
+            "<table class='main-table' align='center' cellspacing='0' cellpadding='0' style='margin-left:4em;'>"
             "<tr>"
             "<th style='width:30%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>商品名称</th>"
             "<th style='width:20%; border:1.5pt solid black; background-color:#d9d9d9; padding:3pt 2pt; text-align:center; font-weight:bold;'>型号</th>"
@@ -947,10 +948,10 @@ class SellMultipleDialog(QDialog):
         )
 
         footer_html = (
-            "<p class='thanks' style='text-align:left; font-weight:bold; font-size:8pt; margin:5pt 0 3pt 0; padding-left:24em;'>谢谢惠顾!</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:14em;'>☎ 电话: 18697706599 / 13584206088</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:14em;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:14em;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
+            "<p class='thanks' style='text-align:left; font-weight:bold; font-size:8pt; margin:5pt 0 3pt 0; padding-left:32em;'>谢谢惠顾!</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>☎ 电话: 18697706599 / 13584206088</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
         )
 
         # 整体:顶部三块 → 横线 → 双栏信息 → 横线 → 表格 → 谢谢惠顾 → 横线 → 页脚
