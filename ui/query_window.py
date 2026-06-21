@@ -57,11 +57,13 @@ class TransactionQueryWindow(QDialog):
         self.date_from.setCalendarPopup(True)
         self.date_from.setDate(QDate.currentDate().addMonths(-1))
         self.date_from.setDisplayFormat("yyyy-MM-dd")
-        # 130→140:给右侧日历按钮(~25px)留够空间,日期数字才不会被裁
-        # 覆盖 padding 4/8→2/4,文字区 = 140 - 8 - 25 = 107px 足够放 yyyy-MM-dd
-        self.date_from.setFixedWidth(140)
+        # 140 仍不够(QDateEdit 内部 QLineEdit 实际拿到的文字区更小,
+        # 高 DPI / 大字体下 yyyy-MM-dd 被截断显示成省略号)。
+        # 干脆用 170,并把 padding 全部归零(去掉 8px 横向 padding),
+        # 文字区 = 170 - 25(按钮) ≈ 145px,放 10 个字符富余。
+        self.date_from.setMinimumWidth(170)
         self.date_from.setStyleSheet(
-            "QDateEdit { padding: 2px 4px; }"
+            "QDateEdit { padding: 0px 4px; }"
         )
         row1.addWidget(self.date_from)
         row1.addSpacing(8)
@@ -70,9 +72,9 @@ class TransactionQueryWindow(QDialog):
         self.date_to.setCalendarPopup(True)
         self.date_to.setDate(QDate.currentDate())
         self.date_to.setDisplayFormat("yyyy-MM-dd")
-        self.date_to.setFixedWidth(140)
+        self.date_to.setMinimumWidth(170)
         self.date_to.setStyleSheet(
-            "QDateEdit { padding: 2px 4px; }"
+            "QDateEdit { padding: 0px 4px; }"
         )
         row1.addWidget(self.date_to)
         row1.addSpacing(8)
