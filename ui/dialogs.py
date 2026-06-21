@@ -615,6 +615,13 @@ class SellMultipleDialog(QDialog):
             summary_txt = f"已选 {len(self.products)} 种商品"
             layout.addWidget(QLabel(summary_txt))
 
+            # 模糊搜索:按名称/型号 过滤行(setRowHidden 不动 cell widget,数量不丢)
+            self.search_input = QLineEdit()
+            self.search_input.setPlaceholderText("🔍 搜索: 名称 / 型号")
+            self.search_input.setClearButtonEnabled(True)
+            self.search_input.textChanged.connect(self._filter_batch_rows)
+            layout.addWidget(self.search_input)
+
             self.table = QTableWidget()
             self.table.setColumnCount(5)
             self.table.setHorizontalHeaderLabels(["商品名称", "型号", "单价", "库存", "销售数量"])
@@ -734,6 +741,22 @@ class SellMultipleDialog(QDialog):
                 if self.table.cellWidget(i, 4) and self.table.cellWidget(i, 4).value() > 0
             )
             self.summary.setText(f"已选 {count} 种，总数量 {total_qty}，总金额 ¥{total_amount:,.2f}")
+
+    def _filter_batch_rows(self, text):
+        """按名称/型号子串匹配,隐藏不匹配的行。
+        用 setRowHidden 而不是重建表格,这样 cell widget(QSpinBox 销售数量) 不会丢。
+        已选数量/总金额由 _update_summary 遍历全部行计算,不受影响。
+        """
+        if not hasattr(self, "table"):
+            return
+        kw = text.strip().lower()
+        for i, p in enumerate(self.products):
+            if not kw:
+                self.table.setRowHidden(i, False)
+                continue
+            name = (p.get("name") or "").lower()
+            model = (p.get("model") or "").lower()
+            self.table.setRowHidden(i, not (kw in name or kw in model))
 
     def _on_pay_changed(self, idx):
         is_partial = self.pay_combo.currentText() == "部分付款"

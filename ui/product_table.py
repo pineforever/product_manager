@@ -1,7 +1,8 @@
 import os
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
-    QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QLabel, QMessageBox, QDialog, QToolTip
+    QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QLabel, QMessageBox, QDialog, QToolTip,
+    QLineEdit
 )
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QGuiApplication, QPixmap, QPainter, QFont, QColor, QCursor
@@ -32,6 +33,14 @@ class ProductTable(QWidget):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self.add_product)
         toolbar.addWidget(self.add_btn)
+        # 模糊搜索:按名称/型号/备注 匹配(大小写不敏感)
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("🔍 搜索: 名称 / 型号 / 备注")
+        self.search_input.setFixedHeight(32)
+        self.search_input.setFixedWidth(240)
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self._on_search_changed)
+        toolbar.addWidget(self.search_input)
         toolbar.addStretch()
         self.total_label = QLabel()
         self.total_label.setStyleSheet("color: #7f8c8d; font-size: 12px;")
@@ -81,7 +90,7 @@ class ProductTable(QWidget):
 
         if self.is_admin:
             self.table.setColumnWidth(6, 150)  # 备注
-            self.table.setColumnWidth(7, 220)  # 详情（进价/供货商/电话）
+            self.table.setColumnWidth(7, 320)  # 详情（加宽以便分行展示 进价/供货商/电话）
             self.table.setColumnWidth(8, 80)   # 图片
             self.table.setColumnWidth(9, 360) # 操作（5按钮）
             self.table.setRowHeight(0, 70)
@@ -92,12 +101,43 @@ class ProductTable(QWidget):
         self.table.horizontalHeader().setStretchLastSection(False)
 
     def load_data(self):
-        products = get_products_by_category(self.category)
+        # 只取数 + 渲染两段;过滤在 _render_table 里做
+        self._all_products = get_products_by_category(self.category)
+        self._render_table()
+
+    def _on_search_changed(self, text):
+        # 搜索框变化时按当前关键字重新渲染,不清空 _all_products
+        self._render_table()
+
+    def _filter_products(self):
+        """按搜索框关键字过滤(名称/型号/备注 包含匹配,大小写不敏感)。"""
+        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
+        if not kw:
+            return self._all_products
+        result = []
+        for p in self._all_products:
+            haystacks = (
+                (p.get("name") or "").lower(),
+                (p.get("model") or "").lower(),
+                (p.get("remark") or "").lower(),
+            )
+            if any(kw in h for h in haystacks):
+                result.append(p)
+        return result
+
+    def _render_table(self):
+        products = self._filter_products()
         self.table.setRowCount(len(products))
 
-        total_stock = sum(p["stock"] for p in products)
-        total_sold = sum(p["sold"] for p in products)
-        self.total_label.setText(f"共 {len(products)} 款  |  库存: {total_stock}  |  已销: {total_sold}")
+        total_stock = sum(p["stock"] for p in self._all_products)
+        total_sold = sum(p["sold"] for p in self._all_products)
+        if products is self._all_products or len(products) == len(self._all_products):
+            self.total_label.setText(f"共 {len(self._all_products)} 款  |  库存: {total_stock}  |  已销: {total_sold}")
+        else:
+            self.total_label.setText(
+                f"匹配 {len(products)} / {len(self._all_products)} 款  |  "
+                f"库存(全部): {total_stock}  |  已销(全部): {total_sold}"
+            )
 
         for i, p in enumerate(products):
             col = 0
@@ -125,8 +165,16 @@ class ProductTable(QWidget):
                 detail_label = QLabel("******")
                 detail_label.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
                 detail_label.setCursor(Qt.CursorShape.PointingHandCursor)
+                detail_label.setWordWrap(True)  # 过长自动换行兜底
                 full_detail = f"进价: ¥{p['cost']:.2f}  供货商: {p.get('supplier') or '—'}  电话: {p.get('supplier_phone') or '—'}"
-                detail_label.setProperty("_secret", full_detail)
+                # 展开后用三行展示，避免在一行内被截断
+                display_detail = f"进价: ¥{p['cost']:.2f}\n供货商: {p.get('supplier') or '—'}\n电话: {p.get('supplier_phone') or '—'}"
+                detail_label.setToolTip(display_detail)
+                detail_label.setProperty("_secret", display_detail)
+                # 记住原始行高 + 行号，cell widget 的 pos()/indexAt 不可靠，直接存行号
+                # 用 44 一致(过滤后 i==0 不再是原表第 0 行,不能根据 i 推断原行高)
+                detail_label.setProperty("_orig_h", 44)
+                detail_label.setProperty("_row", i)
                 detail_label.setProperty("_shown", False)
                 detail_label.mousePressEvent = lambda e, lbl=detail_label: self._toggle_detail(lbl)
                 self.table.setCellWidget(i, col, detail_label)
@@ -223,10 +271,23 @@ class ProductTable(QWidget):
             lbl.setText("******")
             lbl.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
             lbl.setProperty("_shown", False)
+            self._adjust_detail_row(lbl, expanded=False)
         else:
             lbl.setText(lbl.property("_secret"))
             lbl.setStyleSheet("color: #5DADE2; font-weight: bold; font-size: 13px; padding-left: 4px;")
             lbl.setProperty("_shown", True)
+            self._adjust_detail_row(lbl, expanded=True)
+
+    def _adjust_detail_row(self, lbl, expanded):
+        # 展开时把行高撑大以容纳 3 行文字，折叠时还原为原行高
+        # 直接用 label 上存的行号，避免 cell widget 的 pos()/indexAt 失效
+        row = lbl.property("_row")
+        if row is None or row < 0:
+            return
+        if expanded:
+            self.table.setRowHeight(row, 100)
+        else:
+            self.table.setRowHeight(row, lbl.property("_orig_h") or 44)
 
     def _toggle_remark(self, lbl):
         if lbl.property("_shown"):
