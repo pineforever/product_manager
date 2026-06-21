@@ -3,11 +3,11 @@ import sys
 import datetime
 
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame,
     QLabel, QLineEdit, QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
-    QHeaderView, QDateEdit, QToolBar, QMessageBox, QCheckBox, QWidget
+    QHeaderView, QDateEdit, QMessageBox, QCheckBox, QWidget
 )
-from PyQt6.QtCore import Qt, QDate, QSize
+from PyQt6.QtCore import Qt, QDate
 from PyQt6.QtGui import QFont, QPixmap, QFontMetrics
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
@@ -18,13 +18,14 @@ try:
 except ImportError:
     HAS_OPENPYXL = False
 
+from ui.style import primary_button
+
 
 class TransactionQueryWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("销售记录查询")
-        self.setGeometry(100, 80, 1200, 620)
-        self.setStyleSheet("QDialog { background: white; }")
+        self.setGeometry(100, 80, 1280, 680)
         self.all_data = []
         self.per_page = 10
         self.current_page = 0
@@ -33,69 +34,83 @@ class TransactionQueryWindow(QDialog):
 
     def init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(5)
+        layout.setContentsMargins(14, 14, 14, 10)
+        layout.setSpacing(10)
 
-        # ── 筛选工具栏 ──
-        filter_bar = QToolBar()
-        filter_bar.setIconSize(QSize(18, 18))
-        layout.addWidget(filter_bar)
+        # ── 筛选区(两行) ──
+        filter_box = QFrame()
+        filter_box.setObjectName("filterBox")
+        filter_box.setStyleSheet(
+            "QFrame#filterBox { background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 4px; }"
+        )
+        filter_outer = QVBoxLayout(filter_box)
+        filter_outer.setContentsMargins(12, 10, 12, 10)
+        filter_outer.setSpacing(8)
 
-        filter_bar.addWidget(QLabel("起始日期"))
+        # 第一行:日期 + 类型 + 付款
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(QLabel("起始日期:"))
         self.date_from = QDateEdit()
         self.date_from.setCalendarPopup(True)
         self.date_from.setDate(QDate.currentDate().addMonths(-1))
         self.date_from.setDisplayFormat("yyyy-MM-dd")
-        filter_bar.addWidget(self.date_from)
-
-        filter_bar.addWidget(QLabel("结束日期"))
+        self.date_from.setFixedWidth(130)
+        row1.addWidget(self.date_from)
+        row1.addSpacing(8)
+        row1.addWidget(QLabel("结束日期:"))
         self.date_to = QDateEdit()
         self.date_to.setCalendarPopup(True)
         self.date_to.setDate(QDate.currentDate())
         self.date_to.setDisplayFormat("yyyy-MM-dd")
-        filter_bar.addWidget(self.date_to)
-
-        filter_bar.addSeparator()
-
-        filter_bar.addWidget(QLabel("类型"))
+        self.date_to.setFixedWidth(130)
+        row1.addWidget(self.date_to)
+        row1.addSpacing(8)
+        row1.addWidget(QLabel("类型:"))
         self.type_combo = QComboBox()
         self.type_combo.addItems(["全部", "进货", "销售"])
-        filter_bar.addWidget(self.type_combo)
-
-        filter_bar.addWidget(QLabel("付款状态"))
+        self.type_combo.setFixedWidth(90)
+        row1.addWidget(self.type_combo)
+        row1.addSpacing(8)
+        row1.addWidget(QLabel("付款:"))
         self.pay_combo = QComboBox()
         self.pay_combo.addItems(["全部", "未付款", "已付款", "部分付款"])
-        filter_bar.addWidget(self.pay_combo)
+        self.pay_combo.setFixedWidth(100)
+        row1.addWidget(self.pay_combo)
+        row1.addStretch()
+        filter_outer.addLayout(row1)
 
-        # 第二行筛选
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        row = 0
-
-        grid.addWidget(QLabel("商品名称"), row, 0)
+        # 第二行:名称/客户/操作员 + 按钮
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(QLabel("商品名称:"))
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("模糊搜索")
-        grid.addWidget(self.name_edit, row, 1)
-
-        grid.addWidget(QLabel("客户姓名"), row, 2)
+        self.name_edit.setFixedWidth(150)
+        row2.addWidget(self.name_edit)
+        row2.addWidget(QLabel("客户姓名:"))
         self.cust_edit = QLineEdit()
-        grid.addWidget(self.cust_edit, row, 3)
-
-        grid.addWidget(QLabel("操作员"), row, 4)
+        self.cust_edit.setFixedWidth(120)
+        row2.addWidget(self.cust_edit)
+        row2.addWidget(QLabel("操作员:"))
         self.op_edit = QLineEdit()
-        grid.addWidget(self.op_edit, row, 5)
+        self.op_edit.setFixedWidth(100)
+        row2.addWidget(self.op_edit)
+        row2.addStretch()
 
-        row += 1
-        btn_row = QHBoxLayout()
         self.filter_btn = QPushButton("筛选")
+        self.filter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.filter_btn.clicked.connect(self.apply_filter)
-        self.reset_btn = QPushButton("重置")
-        self.reset_btn.clicked.connect(self.reset_filter)
-        btn_row.addWidget(self.filter_btn)
-        btn_row.addWidget(self.reset_btn)
-        btn_row.addStretch()
-        grid.addLayout(btn_row, row, 0, 1, 6)
+        primary_button(self.filter_btn)
+        row2.addWidget(self.filter_btn)
 
-        layout.addLayout(grid)
+        self.reset_btn = QPushButton("重置")
+        self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reset_btn.clicked.connect(self.reset_filter)
+        row2.addWidget(self.reset_btn)
+        filter_outer.addLayout(row2)
+
+        layout.addWidget(filter_box)
 
         # ── 表格 ──
         self.table = QTableWidget()
@@ -112,51 +127,53 @@ class TransactionQueryWindow(QDialog):
         self.table.setColumnWidth(0, 36)  # checkbox
         layout.addWidget(self.table)
 
-        # ── 分页工具栏 ──
-        page_bar = QToolBar()
-        page_bar.setMovable(False)
-        page_bar.setIconSize(QSize(16, 16))
-        layout.addWidget(page_bar)
+        # ── 分页 + 状态栏(底栏) ──
+        bottom_bar = QHBoxLayout()
+        bottom_bar.setSpacing(8)
 
-        page_bar.addWidget(QLabel("每页"))
+        self.status_label = QLabel("共 0 条记录")
+        self.status_label.setStyleSheet("color: #6b7280; font-size: 12px;")
+        bottom_bar.addWidget(self.status_label)
+        bottom_bar.addSpacing(20)
+
+        bottom_bar.addWidget(QLabel("每页"))
         self.page_size_combo = QComboBox()
         self.page_size_combo.addItems(["10", "20", "40", "80", "100"])
         self.page_size_combo.setCurrentText("10")
-        self.page_size_combo.setMinimumWidth(80)
-        
+        self.page_size_combo.setFixedWidth(80)
         self.page_size_combo.currentIndexChanged.connect(self._on_page_size_changed)
-        page_bar.addWidget(self.page_size_combo)
-        page_bar.addWidget(QLabel("条"))
-        page_bar.addSeparator()
+        bottom_bar.addWidget(self.page_size_combo)
+        bottom_bar.addWidget(QLabel("条"))
+
+        bottom_bar.addSpacing(8)
         self.prev_btn = QPushButton("上一页")
+        self.prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.prev_btn.clicked.connect(self._prev_page)
-        page_bar.addWidget(self.prev_btn)
+        bottom_bar.addWidget(self.prev_btn)
         self.page_label = QLabel("第 0/0 页")
-        page_bar.addWidget(self.page_label)
+        self.page_label.setStyleSheet("padding: 0 8px; color: #6b7280;")
+        bottom_bar.addWidget(self.page_label)
         self.next_btn = QPushButton("下一页")
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.next_btn.clicked.connect(self._next_page)
-        page_bar.addWidget(self.next_btn)
+        bottom_bar.addWidget(self.next_btn)
 
-        # ── 底部工具栏 ──
-        toolbar = QToolBar()
-        toolbar.setIconSize(QSize(18, 18))
-        layout.addWidget(toolbar)
-
-        self.status_label = QLabel("共 0 条记录")
-        toolbar.addWidget(self.status_label)
-        toolbar.addSeparator()
-
+        bottom_bar.addStretch()
         self.export_btn = QPushButton("导出Excel")
+        self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_btn.clicked.connect(self.export_excel)
-        toolbar.addWidget(self.export_btn)
+        bottom_bar.addWidget(self.export_btn)
 
         self.print_btn = QPushButton("打印")
+        self.print_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.print_btn.clicked.connect(self.print_preview)
-        toolbar.addWidget(self.print_btn)
+        bottom_bar.addWidget(self.print_btn)
 
         close_btn = QPushButton("关闭")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.clicked.connect(self.close)
-        toolbar.addWidget(close_btn)
+        bottom_bar.addWidget(close_btn)
+        layout.addLayout(bottom_bar)
 
         # 列宽比例
         col_widths = [36, 140, 50, 120, 90, 50, 70, 80, 70, 80, 90, 70, 80]

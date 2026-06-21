@@ -10,6 +10,7 @@ from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PyQt6.QtCore import pyqtSlot
 
 from ui.dialogs import ProductDialog, TransDialog, RecordDialog, SellMultipleDialog
+from ui.style import primary_button
 from models.database import get_products_by_category, delete_product, record_transaction
 
 
@@ -23,36 +24,43 @@ class ProductTable(QWidget):
 
     def init_ui(self):
         layout = QVBoxLayout()
-        layout.setContentsMargins(12, 12, 12, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(14, 14, 14, 10)
+        layout.setSpacing(10)
 
         # 工具栏
         toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
         self.add_btn = QPushButton("+ 新增商品")
-        self.add_btn.setFixedHeight(32)
+        self.add_btn.setFixedHeight(34)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self.add_product)
+        primary_button(self.add_btn)
         toolbar.addWidget(self.add_btn)
         # 模糊搜索:按名称/型号/备注 匹配(大小写不敏感)
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 搜索: 名称 / 型号 / 备注")
-        self.search_input.setFixedHeight(32)
-        self.search_input.setFixedWidth(240)
+        self.search_input.setFixedHeight(34)
+        self.search_input.setFixedWidth(260)
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self.search_input)
         toolbar.addStretch()
         self.total_label = QLabel()
-        self.total_label.setStyleSheet("color: #7f8c8d; font-size: 12px;")
+        self.total_label.setStyleSheet("color: #6b7280; font-size: 12px;")
         toolbar.addWidget(self.total_label)
         refresh_btn = QPushButton("刷新")
-        refresh_btn.setFixedHeight(32)
+        refresh_btn.setFixedHeight(34)
+        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_btn.clicked.connect(self.load_data)
         toolbar.addWidget(refresh_btn)
         if self.is_admin:
             sell_multi_btn = QPushButton("批量销货")
-            sell_multi_btn.setFixedHeight(32)
-            sell_multi_btn.setStyleSheet("QPushButton { color: #2980b9; font-weight: bold; }")
+            sell_multi_btn.setFixedHeight(34)
+            sell_multi_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            sell_multi_btn.setStyleSheet(
+                "QPushButton { color: #1e40af; border: 1px solid #1e40af; font-weight: 600; }"
+                "QPushButton:hover { background: #eff6ff; }"
+            )
             sell_multi_btn.clicked.connect(self.sell_multiple)
             toolbar.addWidget(sell_multi_btn)
         layout.addLayout(toolbar)
@@ -93,7 +101,6 @@ class ProductTable(QWidget):
             self.table.setColumnWidth(7, 320)  # 详情（加宽以便分行展示 进价/供货商/电话）
             self.table.setColumnWidth(8, 80)   # 图片
             self.table.setColumnWidth(9, 360) # 操作（5按钮）
-            self.table.setRowHeight(0, 70)
         else:
             self.table.setColumnWidth(6, 200)  # 备注
             self.table.setColumnWidth(7, 80)   # 图片
@@ -163,7 +170,7 @@ class ProductTable(QWidget):
                 col += 1
                 # 详情格（col 7）：点击切换显示/隐藏进价、供货商、电话
                 detail_label = QLabel("******")
-                detail_label.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
+                detail_label.setStyleSheet("color: #ea580c; font-weight: 600; font-size: 13px; padding-left: 4px;")
                 detail_label.setCursor(Qt.CursorShape.PointingHandCursor)
                 detail_label.setWordWrap(True)  # 过长自动换行兜底
                 full_detail = f"进价: ¥{p['cost']:.2f}  供货商: {p.get('supplier') or '—'}  电话: {p.get('supplier_phone') or '—'}"
@@ -238,22 +245,22 @@ class ProductTable(QWidget):
 
             del_btn = QPushButton("删除")
             del_btn.setFixedSize(52, 28)
-            del_btn.setStyleSheet("QPushButton { color: #e74c3c; }")
             del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            del_btn.setStyleSheet("QPushButton { color: #dc2626; } QPushButton:hover { border-color: #dc2626; color: #dc2626; }")
             del_btn.clicked.connect(lambda _, p=product: self.delete_product(p))
             btn_layout.addWidget(del_btn)
 
         buy_btn = QPushButton("进货")
         buy_btn.setFixedSize(52, 28)
-        buy_btn.setStyleSheet("QPushButton { color: #27ae60; font-weight: bold; }")
         buy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        buy_btn.setStyleSheet("QPushButton { color: #16a34a; font-weight: 600; } QPushButton:hover { border-color: #16a34a; color: #16a34a; }")
         buy_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "buy"))
         btn_layout.addWidget(buy_btn)
 
         sell_btn = QPushButton("销货")
         sell_btn.setFixedSize(52, 28)
-        sell_btn.setStyleSheet("QPushButton { color: #2980b9; font-weight: bold; }")
         sell_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sell_btn.setStyleSheet("QPushButton { color: #1e40af; font-weight: 600; } QPushButton:hover { border-color: #1e40af; color: #1e40af; }")
         sell_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "sell"))
         btn_layout.addWidget(sell_btn)
 
@@ -269,12 +276,12 @@ class ProductTable(QWidget):
     def _toggle_detail(self, lbl):
         if lbl.property("_shown"):
             lbl.setText("******")
-            lbl.setStyleSheet("color: #e67e22; font-weight: bold; font-size: 13px; padding-left: 4px;")
+            lbl.setStyleSheet("color: #ea580c; font-weight: 600; font-size: 13px; padding-left: 4px;")
             lbl.setProperty("_shown", False)
             self._adjust_detail_row(lbl, expanded=False)
         else:
             lbl.setText(lbl.property("_secret"))
-            lbl.setStyleSheet("color: #5DADE2; font-weight: bold; font-size: 13px; padding-left: 4px;")
+            lbl.setStyleSheet("color: #1e40af; font-weight: 600; font-size: 13px; padding-left: 4px;")
             lbl.setProperty("_shown", True)
             self._adjust_detail_row(lbl, expanded=True)
 

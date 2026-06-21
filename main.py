@@ -1,14 +1,15 @@
 import sys
 import os
-import qdarkstyle
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import Qt
 
+from ui.style import apply_app_style
+
+
 def main():
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
-    app.setStyleSheet(qdarkstyle.load_stylesheet(qdarkstyle.LightPalette))
+    apply_app_style(app)
 
     # 应用图标
     icon_path = os.path.join('./', "resources", "icons", "app_icon.png")

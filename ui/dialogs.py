@@ -11,6 +11,8 @@ from PyQt6.QtCore import Qt, pyqtSlot, QSizeF, QMarginsF
 from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
+from ui.style import primary_button
+
 
 # ============================================================
 # 商品新增/编辑弹窗
@@ -27,7 +29,7 @@ class ProductDialog(QDialog):
 
     def init_ui(self):
         self.setWindowTitle("编辑商品" if self.product else "新增商品")
-        self.setFixedSize(520, 580)
+        self.setFixedSize(540, 600)
         self.setModal(True)
 
         layout = QVBoxLayout()
@@ -49,7 +51,7 @@ class ProductDialog(QDialog):
         grid.itemAtPosition(5, 0).widget().setVisible(self.is_admin)
         if not self.is_admin:
             self.cost_spin.setEnabled(False)
-            self.cost_spin.setStyleSheet("background:#f0f0f0; color:#999;")
+            self.cost_spin.setStyleSheet("background:#f8fafc; color:#9ca3af;")
 
         # 供货商信息（仅管理员可见）
         self.supplier_input = self._row(grid, "供货商:", 6, QLineEdit(placeholderText="供货商名称"))
@@ -73,13 +75,13 @@ class ProductDialog(QDialog):
         self.img_path_input.setText(self.image_path)
         self.img_preview = QLabel("无图片")
         self.img_preview.setFixedSize(80, 80)
-        self.img_preview.setStyleSheet("border:1px solid #ccc; background:#f5f5f5; color:#999; font-size:11px;")
+        self.img_preview.setStyleSheet("border:1px solid #d1d5db; background:#f8fafc; color:#9ca3af; font-size:11px;")
         self.img_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self.image_path and os.path.exists(self.image_path):
             pix = QPixmap(self.image_path).scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.img_preview.setPixmap(pix)
             self.img_preview.setText("")
-            self.img_preview.setStyleSheet("border:1px solid #ccc;")
+            self.img_preview.setStyleSheet("border:1px solid #d1d5db;")
         browse_btn = QPushButton("选择图片")
         browse_btn.setFixedWidth(80)
         browse_btn.clicked.connect(self.browse_image)
@@ -107,9 +109,12 @@ class ProductDialog(QDialog):
         btns.addStretch()
         save_btn = QPushButton("保存")
         save_btn.setFixedSize(90, 34)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.clicked.connect(self.validate)
+        primary_button(save_btn)
         cancel_btn = QPushButton("取消")
         cancel_btn.setFixedSize(90, 34)
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(save_btn)
         btns.addWidget(cancel_btn)
@@ -156,7 +161,7 @@ class ProductDialog(QDialog):
             pix = QPixmap(path).scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.img_preview.setPixmap(pix)
             self.img_preview.setText("")
-            self.img_preview.setStyleSheet("border:1px solid #ccc;")
+            self.img_preview.setStyleSheet("border:1px solid #d1d5db;")
 
     def load_data(self):
         self.name_input.setText(self.product.get("name", ""))
@@ -219,19 +224,19 @@ class TransDialog(QDialog):
 
         # 商品基本信息
         info = QLabel(f"商品: {self.product['name']}  型号: {self.product['model']}")
-        info.setStyleSheet("color:#34495e; font-size:13px; padding:4px;")
+        info.setStyleSheet("color:#374151; font-size:13px; padding:6px 8px; background:#f8fafc; border-radius:4px;")
         layout.addWidget(info)
 
         # 单价/数量/总金额
         g = QGridLayout()
         g.setHorizontalSpacing(10)
-        g.setVerticalSpacing(8)
+        g.setVerticalSpacing(10)
 
         lbl_price = QLabel("单价:")
         lbl_price.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lbl_price.setFixedWidth(80)
         self.price_val = QLabel(f"¥{self.product['price']:.2f}")
-        self.price_val.setStyleSheet("font-size:18px; font-weight:bold; color:#27ae60;")
+        self.price_val.setStyleSheet("font-size:18px; font-weight:600; color:#16a34a;")
         g.addWidget(lbl_price, 0, 0)
         g.addWidget(self.price_val, 0, 1)
 
@@ -251,7 +256,7 @@ class TransDialog(QDialog):
         lbl_total.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lbl_total.setFixedWidth(80)
         self.total_label = QLabel("¥0.00")
-        self.total_label.setStyleSheet("font-size:22px; font-weight:bold; color:#e74c3c;")
+        self.total_label.setStyleSheet("font-size:22px; font-weight:600; color:#dc2626;")
         g.addWidget(lbl_total, 2, 0)
         g.addWidget(self.total_label, 2, 1)
         layout.addLayout(g)
@@ -298,7 +303,7 @@ class TransDialog(QDialog):
             lbl_no.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             lbl_no.setFixedWidth(80)
             self.sale_no_val = QLabel(self.sale_no)
-            self.sale_no_val.setStyleSheet("color:#2980b9; font-weight:bold; font-size:14px;")
+            self.sale_no_val.setStyleSheet("color:#1e40af; font-weight:600; font-size:14px;")
             cg.addWidget(lbl_no, 5, 0)
             cg.addWidget(self.sale_no_val, 5, 1)
 
@@ -311,9 +316,12 @@ class TransDialog(QDialog):
         btns.addStretch()
         ok_btn = QPushButton("确定")
         ok_btn.setFixedSize(80, 34)
+        ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         ok_btn.clicked.connect(self._on_accept)
+        primary_button(ok_btn)
         cancel_btn = QPushButton("取消")
         cancel_btn.setFixedSize(80, 34)
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(ok_btn)
         btns.addWidget(cancel_btn)
@@ -588,7 +596,7 @@ class SellMultipleDialog(QDialog):
             # ---------- Single product mode ----------
             p = self.products
             info = QLabel(f"商品: {p['name']}  型号: {p.get('model','—')}  库存: {p['stock']}  单价: ¥{p['price']:.2f}")
-            info.setStyleSheet("color:#34495e; font-size:13px; padding:4px; background:#ecf0f1;")
+            info.setStyleSheet("color:#374151; font-size:13px; padding:8px 10px; background:#f8fafc; border-radius:4px;")
             layout.addWidget(info)
 
             g = QGridLayout()
@@ -608,7 +616,7 @@ class SellMultipleDialog(QDialog):
             layout.addLayout(g)
 
             self.total_lbl = QLabel("总金额: ¥0.00")
-            self.total_lbl.setStyleSheet("font-size:14px; font-weight:bold; color:#e74c3c;")
+            self.total_lbl.setStyleSheet("font-size:14px; font-weight:600; color:#dc2626;")
             layout.addWidget(self.total_lbl)
         else:
             # ---------- Batch mode ----------
@@ -649,7 +657,7 @@ class SellMultipleDialog(QDialog):
             layout.addWidget(self.table)
 
             self.summary = QLabel("已选 0 种，总数量 0，总金额 ¥0.00")
-            self.summary.setStyleSheet("font-size:13px; font-weight:bold; padding:4px;")
+            self.summary.setStyleSheet("font-size:13px; font-weight:600; padding:6px 10px; background:#f8fafc; border-radius:4px; color:#1f2937;")
             layout.addWidget(self.summary)
 
             for i in range(len(self.products)):
@@ -664,7 +672,7 @@ class SellMultipleDialog(QDialog):
             pg.setHorizontalSpacing(8)
             pg.addWidget(QLabel("销售编号:"), 0, 0)
             self.sale_no_val = QLabel(self.sale_no)
-            self.sale_no_val.setStyleSheet("color:#2980b9; font-weight:bold; font-size:13px;")
+            self.sale_no_val.setStyleSheet("color:#1e40af; font-weight:600; font-size:13px;")
             pg.addWidget(self.sale_no_val, 0, 1)
             pg.addWidget(QLabel("付款情况:"), 0, 2)
             self.pay_combo = QComboBox()
@@ -709,9 +717,12 @@ class SellMultipleDialog(QDialog):
         btns.addStretch()
         ok_btn = QPushButton("确定")
         ok_btn.setFixedSize(80, 34)
+        ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         ok_btn.clicked.connect(self._on_ok)
+        primary_button(ok_btn)
         cancel_btn = QPushButton("取消")
         cancel_btn.setFixedSize(80, 34)
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(ok_btn)
         btns.addWidget(cancel_btn)
@@ -1212,7 +1223,7 @@ class RecordDialog(QDialog):
         row2.addWidget(self.f_payment)
 
         self.summary_label = QLabel()
-        self.summary_label.setStyleSheet("color:#2c3e50; font-weight:bold; font-size:12px;")
+        self.summary_label.setStyleSheet("color:#1f2937; font-weight:600; font-size:12px;")
         row2.addWidget(self.summary_label)
         row2.addStretch()
         filter_box.addLayout(row2)
@@ -1475,13 +1486,16 @@ class RecordDialog(QDialog):
         btns.addStretch()
         save_btn = QPushButton("保存")
         save_btn.setFixedSize(80, 34)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.clicked.connect(lambda: self._save_record(
             dlg, record, cname.text().strip(), caddr.text().strip(),
             cphone.text().strip(), pay_combo.currentText(),
             paid_spin.value(), qty_lbl.value()
         ))
+        primary_button(save_btn)
         cancel_btn = QPushButton("取消")
         cancel_btn.setFixedSize(80, 34)
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(dlg.reject)
         btns.addWidget(save_btn)
         btns.addWidget(cancel_btn)

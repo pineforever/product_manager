@@ -19,9 +19,8 @@ class MainWindow(QMainWindow):
         self.init_ui()
 
     def init_ui(self):
-        self.setWindowTitle("商品管理软件")
-        self.setGeometry(60, 60, 1200, 720)
-        self.setStyleSheet("QMainWindow { background: white; }")
+        self.setWindowTitle("商品管理系统  ·  瓦片 / 地板砖 进销存管理")
+        self.setGeometry(60, 60, 1280, 760)
 
         # 工具栏
         toolbar = QToolBar()
