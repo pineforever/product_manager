@@ -1035,8 +1035,11 @@ class SellMultipleDialog(QDialog):
         tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
         tf.setCellSpacing(0)
         tf.setCellPadding(3)
-        tf.setWidth(QTextLength(QTextLength.Type.PercentageLength, 98))
+        # 宽度从 98% 降到 90%(原来 98% 居中后两侧只剩 1% 看不见),配合 AlignHCenter 让居中肉眼可见
+        # 再 setLeftMargin(20) 在居中基础上再往右偏 20pt
+        tf.setWidth(QTextLength(QTextLength.Type.PercentageLength, 90))
         tf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        tf.setLeftMargin(20)
         col_widths = [30, 20, 18, 12, 20]
         tf.setColumnWidthConstraints(
             [QTextLength(QTextLength.Type.PercentageLength, w) for w in col_widths]
