@@ -9,6 +9,43 @@ import os
 from ui.style import primary_button
 
 
+class PasswordLineEdit(QLineEdit):
+    """
+    密码输入框,用 * 作为掩码字符(默认是 ●)。
+
+    实现思路:paintEvent 时把 echoMode 临时切到 Normal、把 text 临时替换为
+    同长度的 '*',由父类 QLineEdit 完成实际绘制,然后立即还原。这样:
+    - 输入、剪贴板、撤销、光标位置、IME 等行为完全跟标准 Password 模式一致;
+    - 视觉上看到的全是 *。
+    - 不依赖 PyQt6 是否暴露 setPasswordCharacter,兼容性最好。
+    """
+    def paintEvent(self, event):
+        if self.echoMode() != QLineEdit.EchoMode.Password or not self.text():
+            super().paintEvent(event)
+            return
+
+        real_text = self.text()
+        cursor_pos = self.cursorPosition()
+        sel_start = self.selectionStart()
+        sel_length = self.selectionLength()
+
+        self.blockSignals(True)
+        try:
+            self.setEchoMode(QLineEdit.EchoMode.Normal)
+            self.setText("*" * len(real_text))
+            self.setCursorPosition(cursor_pos)
+            if sel_length > 0:
+                self.setSelection(sel_start, sel_length)
+            super().paintEvent(event)
+        finally:
+            self.setEchoMode(QLineEdit.EchoMode.Password)
+            self.setText(real_text)
+            self.setCursorPosition(cursor_pos)
+            if sel_length > 0:
+                self.setSelection(sel_start, sel_length)
+            self.blockSignals(False)
+
+
 class LoginDialog(QDialog):
     def __init__(self):
         super().__init__()
@@ -82,7 +119,7 @@ class LoginDialog(QDialog):
         pwd_lbl = QLabel("密码")
         pwd_lbl.setStyleSheet("color: #6b7280; font-size: 12px;")
         form.addWidget(pwd_lbl)
-        self.pwd_input = QLineEdit()
+        self.pwd_input = PasswordLineEdit()
         self.pwd_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.pwd_input.setPlaceholderText("请输入密码")
         self.pwd_input.setFixedHeight(38)
@@ -100,7 +137,7 @@ class LoginDialog(QDialog):
         outer.addLayout(form)
 
         # ── 底部提示 ──
-        hint = QLabel("管理员 admin / admin123    ·    操作员 operator / op123456")
+        hint = QLabel("管理员 admin / ******    ·    操作员 operator / ******")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet("color: #9ca3af; font-size: 11px; padding: 12px 0 16px 0;")
         outer.addWidget(hint)

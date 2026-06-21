@@ -91,20 +91,21 @@ class ProductTable(QWidget):
 
         # 固定列宽
         self.table.setColumnWidth(0, 45)   # ID
-        self.table.setColumnWidth(2, 80)   # 型号
-        self.table.setColumnWidth(3, 60)   # 库存
-        self.table.setColumnWidth(4, 60)   # 已卖出
-        self.table.setColumnWidth(5, 80)   # 单价
+        self.table.setColumnWidth(1, 120)  # 名称(给个最小宽度,防止被挤掉)
+        self.table.setColumnWidth(2, 70)   # 型号
+        self.table.setColumnWidth(3, 55)   # 库存
+        self.table.setColumnWidth(4, 55)   # 已卖出
+        self.table.setColumnWidth(5, 70)   # 单价
 
         if self.is_admin:
-            self.table.setColumnWidth(6, 150)  # 备注
-            self.table.setColumnWidth(7, 320)  # 详情（加宽以便分行展示 进价/供货商/电话）
-            self.table.setColumnWidth(8, 80)   # 图片
-            self.table.setColumnWidth(9, 360) # 操作（5按钮）
+            self.table.setColumnWidth(6, 120)  # 备注
+            self.table.setColumnWidth(7, 250)  # 详情（分行展示 进价/供货商/电话）
+            self.table.setColumnWidth(8, 60)   # 图片
+            self.table.setColumnWidth(9, 280) # 操作(5按钮 48×5 + 间距 3×4 = 252,留 28px 居中)
         else:
-            self.table.setColumnWidth(6, 200)  # 备注
-            self.table.setColumnWidth(7, 80)   # 图片
-            self.table.setColumnWidth(8, 280)  # 操作（3按钮）
+            self.table.setColumnWidth(6, 160)  # 备注
+            self.table.setColumnWidth(7, 60)   # 图片
+            self.table.setColumnWidth(8, 180)  # 操作(3按钮 48×3 + 间距 3×2 = 150,留 30px 居中)
         self.table.horizontalHeader().setStretchLastSection(False)
 
     def load_data(self):
@@ -229,43 +230,50 @@ class ProductTable(QWidget):
         dlg.exec()
 
     def _add_buttons(self, row, product, op_col):
-        # 操作列按钮：居中（左右 stretch）
+        # 操作列按钮:居中(左右 stretch),按钮大小 48×26,列宽足够不被裁剪
         btn_w = QWidget()
+        # 覆盖全局 QSS 的 QPushButton padding(全局 5px 14px),
+        # 否则 48px 宽按钮的文字区只有 48-28=20px,装不下 2 个汉字(约 24px)→ 文字被裁切
+        btn_w.setStyleSheet(
+            "QPushButton { padding: 2px 4px; }"
+            "QPushButton:hover { padding: 2px 4px; }"
+            "QPushButton:pressed { padding: 2px 4px; }"
+        )
         btn_layout = QHBoxLayout(btn_w)
         btn_layout.setContentsMargins(0, 0, 0, 0)
-        btn_layout.setSpacing(4)
+        btn_layout.setSpacing(3)
         btn_layout.addStretch()
 
         if self.is_admin:
             edit_btn = QPushButton("修改")
-            edit_btn.setFixedSize(52, 28)
+            edit_btn.setFixedSize(48, 26)
             edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             edit_btn.clicked.connect(lambda _, p=product: self.edit_product(p))
             btn_layout.addWidget(edit_btn)
 
             del_btn = QPushButton("删除")
-            del_btn.setFixedSize(52, 28)
+            del_btn.setFixedSize(48, 26)
             del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             del_btn.setStyleSheet("QPushButton { color: #dc2626; } QPushButton:hover { border-color: #dc2626; color: #dc2626; }")
             del_btn.clicked.connect(lambda _, p=product: self.delete_product(p))
             btn_layout.addWidget(del_btn)
 
         buy_btn = QPushButton("进货")
-        buy_btn.setFixedSize(52, 28)
+        buy_btn.setFixedSize(48, 26)
         buy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         buy_btn.setStyleSheet("QPushButton { color: #16a34a; font-weight: 600; } QPushButton:hover { border-color: #16a34a; color: #16a34a; }")
         buy_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "buy"))
         btn_layout.addWidget(buy_btn)
 
         sell_btn = QPushButton("销货")
-        sell_btn.setFixedSize(52, 28)
+        sell_btn.setFixedSize(48, 26)
         sell_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sell_btn.setStyleSheet("QPushButton { color: #1e40af; font-weight: 600; } QPushButton:hover { border-color: #1e40af; color: #1e40af; }")
         sell_btn.clicked.connect(lambda _, p=product: self.trans_product(p, "sell"))
         btn_layout.addWidget(sell_btn)
 
         record_btn = QPushButton("记录")
-        record_btn.setFixedSize(52, 28)
+        record_btn.setFixedSize(48, 26)
         record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         record_btn.clicked.connect(lambda _, p=product: self.show_records(p))
         btn_layout.addWidget(record_btn)
