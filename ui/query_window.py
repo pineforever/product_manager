@@ -4,10 +4,11 @@ import datetime
 
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame,
-    QLabel, QLineEdit, QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
-    QHeaderView, QDateEdit, QMessageBox, QCheckBox, QWidget
+    QLabel, QLineEdit, QComboBox, QPushButton, QToolButton,
+    QTableWidget, QTableWidgetItem,
+    QHeaderView, QMessageBox, QCheckBox, QWidget, QCalendarWidget
 )
-from PyQt6.QtCore import Qt, QDate
+from PyQt6.QtCore import Qt, QDate, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap, QFontMetrics
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
@@ -19,6 +20,69 @@ except ImportError:
     HAS_OPENPYXL = False
 
 from ui.style import primary_button
+
+
+class DateLineEdit(QWidget):
+    """日期输入:QLineEdit 直接显示 yyyy-MM-dd + 右侧按钮弹日历。
+
+    替换 QDateEdit:PyQt6 的 QDateEdit 内部用 section + 当前段高亮,
+    在某些字体/DPI 下会把数字渲染成点(或 0 缺字形),日期显示不全。
+    这里用纯 QLineEdit 把日期当普通字符串显示,绝不丢字符。
+    """
+    dateChanged = pyqtSignal(str)
+
+    def __init__(self, date: QDate = None, parent=None):
+        super().__init__(parent)
+        self._date = date or QDate.currentDate()
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.line = QLineEdit(self._date.toString("yyyy-MM-dd"))
+        self.line.setReadOnly(True)
+        self.line.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.line.setFixedHeight(28)
+        layout.addWidget(self.line)
+
+        self.btn = QToolButton(self)
+        self.btn.setText("▼")
+        self.btn.setFixedHeight(28)
+        self.btn.setFixedWidth(22)
+        self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn.setStyleSheet(
+            "QToolButton { border: none; border-left: 1px solid #d1d5db; "
+            "background: #f8fafc; color: #6b7280; padding: 0; }"
+            "QToolButton:hover { background: #eff6ff; color: #1e40af; }"
+        )
+        self.btn.clicked.connect(self._popup)
+        layout.addWidget(self.btn)
+
+        self.cal = QCalendarWidget(self)
+        self.cal.setWindowFlags(Qt.WindowType.Popup)
+        self.cal.setSelectedDate(self._date)
+        self.cal.clicked.connect(self._on_picked)
+
+    def date(self) -> QDate:
+        return self._date
+
+    def date_str(self) -> str:
+        return self._date.toString("yyyy-MM-dd")
+
+    def setDate(self, date: QDate):
+        self._date = date
+        self.line.setText(date.toString("yyyy-MM-dd"))
+
+    def _popup(self):
+        self.cal.setSelectedDate(self._date)
+        pos = self.mapToGlobal(self.rect().bottomLeft())
+        self.cal.move(pos)
+        self.cal.show()
+
+    def _on_picked(self, date: QDate):
+        self.setDate(date)
+        self.cal.hide()
+        self.dateChanged.emit(self.date_str())
 
 
 class TransactionQueryWindow(QDialog):
@@ -53,29 +117,13 @@ class TransactionQueryWindow(QDialog):
         row1 = QHBoxLayout()
         row1.setSpacing(8)
         row1.addWidget(QLabel("起始日期:"))
-        self.date_from = QDateEdit()
-        self.date_from.setCalendarPopup(True)
-        self.date_from.setDate(QDate.currentDate().addMonths(-1))
-        self.date_from.setDisplayFormat("yyyy-MM-dd")
-        # 140 仍不够(QDateEdit 内部 QLineEdit 实际拿到的文字区更小,
-        # 高 DPI / 大字体下 yyyy-MM-dd 被截断显示成省略号)。
-        # 干脆用 170,并把 padding 全部归零(去掉 8px 横向 padding),
-        # 文字区 = 170 - 25(按钮) ≈ 145px,放 10 个字符富余。
+        self.date_from = DateLineEdit(QDate.currentDate().addMonths(-1))
         self.date_from.setMinimumWidth(170)
-        self.date_from.setStyleSheet(
-            "QDateEdit { padding: 0px 4px; }"
-        )
         row1.addWidget(self.date_from)
         row1.addSpacing(8)
         row1.addWidget(QLabel("结束日期:"))
-        self.date_to = QDateEdit()
-        self.date_to.setCalendarPopup(True)
-        self.date_to.setDate(QDate.currentDate())
-        self.date_to.setDisplayFormat("yyyy-MM-dd")
+        self.date_to = DateLineEdit(QDate.currentDate())
         self.date_to.setMinimumWidth(170)
-        self.date_to.setStyleSheet(
-            "QDateEdit { padding: 0px 4px; }"
-        )
         row1.addWidget(self.date_to)
         row1.addSpacing(8)
         row1.addWidget(QLabel("类型:"))
@@ -195,8 +243,8 @@ class TransactionQueryWindow(QDialog):
             self.table.setColumnWidth(i, w)
 
     def _get_filters(self):
-        date_from = self.date_from.date().toString("yyyy-MM-dd")
-        date_to = self.date_to.date().toString("yyyy-MM-dd")
+        date_from = self.date_from.date_str()
+        date_to = self.date_to.date_str()
         typ_map = {"全部": None, "进货": "buy", "销售": "sell"}
         typ = typ_map.get(self.type_combo.currentText())
         pay_map = {"全部": None, "未付款": "未付款", "已付款": "已付款", "部分付款": "部分付款"}
@@ -473,8 +521,8 @@ class TransactionQueryWindow(QDialog):
 
             painter.setFont(small_font)
             sfm = QFontMetrics(small_font)
-            date_str = (f"查询日期: {self.date_from.date().toString('yyyy-MM-dd')} "
-                        f"~ {self.date_to.date().toString('yyyy-MM-dd')}")
+            date_str = (f"查询日期: {self.date_from.date_str()} "
+                        f"~ {self.date_to.date_str()}")
             painter.drawText(to_px_x(left), to_px_y(y_pt) + sfm.ascent(), date_str)
             y_pt += body_lh_pt * 1.2
 
