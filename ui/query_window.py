@@ -25,7 +25,9 @@ class TransactionQueryWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("销售记录查询")
-        self.setGeometry(100, 80, 1280, 680)
+        # 高度从 680 减到 600,确保底部分页在 768 屏上不被任务栏裁掉
+        self.setGeometry(100, 80, 1280, 600)
+        self.setMinimumSize(1100, 520)
         self.all_data = []
         self.per_page = 10
         self.current_page = 0
@@ -34,8 +36,8 @@ class TransactionQueryWindow(QDialog):
 
     def init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 10, 12, 8)
+        layout.setSpacing(8)
 
         # ── 筛选区(两行) ──
         filter_box = QFrame()
@@ -44,8 +46,8 @@ class TransactionQueryWindow(QDialog):
             "QFrame#filterBox { background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 4px; }"
         )
         filter_outer = QVBoxLayout(filter_box)
-        filter_outer.setContentsMargins(12, 10, 12, 10)
-        filter_outer.setSpacing(8)
+        filter_outer.setContentsMargins(10, 6, 10, 6)
+        filter_outer.setSpacing(6)
 
         # 第一行:日期 + 类型 + 付款
         row1 = QHBoxLayout()
@@ -55,7 +57,12 @@ class TransactionQueryWindow(QDialog):
         self.date_from.setCalendarPopup(True)
         self.date_from.setDate(QDate.currentDate().addMonths(-1))
         self.date_from.setDisplayFormat("yyyy-MM-dd")
-        self.date_from.setFixedWidth(130)
+        # 130→140:给右侧日历按钮(~25px)留够空间,日期数字才不会被裁
+        # 覆盖 padding 4/8→2/4,文字区 = 140 - 8 - 25 = 107px 足够放 yyyy-MM-dd
+        self.date_from.setFixedWidth(140)
+        self.date_from.setStyleSheet(
+            "QDateEdit { padding: 2px 4px; }"
+        )
         row1.addWidget(self.date_from)
         row1.addSpacing(8)
         row1.addWidget(QLabel("结束日期:"))
@@ -63,7 +70,10 @@ class TransactionQueryWindow(QDialog):
         self.date_to.setCalendarPopup(True)
         self.date_to.setDate(QDate.currentDate())
         self.date_to.setDisplayFormat("yyyy-MM-dd")
-        self.date_to.setFixedWidth(130)
+        self.date_to.setFixedWidth(140)
+        self.date_to.setStyleSheet(
+            "QDateEdit { padding: 2px 4px; }"
+        )
         row1.addWidget(self.date_to)
         row1.addSpacing(8)
         row1.addWidget(QLabel("类型:"))
@@ -118,6 +128,8 @@ class TransactionQueryWindow(QDialog):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # 行高 36(默认 44 偏大,压一点让分页在窗口缩小后仍可见)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setColumnCount(13)
         self.table.setHorizontalHeaderLabels([
             "☑", "日期时间", "类型", "商品名称", "型号",
