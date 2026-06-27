@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QInputDialog, QWidget, QCheckBox
 )
 from PyQt6.QtCore import Qt, pyqtSlot, QSizeF, QMarginsF
-from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat
+from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QGuiApplication
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
 from ui.style import primary_button
@@ -586,7 +586,16 @@ class SellMultipleDialog(QDialog):
     def init_ui(self):
         title = "进货" if self.trans_type == "buy" else "销货"
         self.setWindowTitle(title)
-        self.setFixedSize(600, self.is_single and 480 or 560)
+        # 水平居中 + 垂直靠上,基于当前屏幕可用区域计算
+        screen_geo = QGuiApplication.primaryScreen().availableGeometry()
+        if self.is_single:
+            win_w, win_h = 700, 520
+            self.setMinimumSize(620, 460)
+        else:
+            win_w, win_h = 800, 640
+            self.setMinimumSize(720, 560)
+        x = (screen_geo.width() - win_w) // 2
+        self.setGeometry(x, 0, win_w, win_h)
         self.setModal(True)
 
         layout = QVBoxLayout()
@@ -633,12 +642,18 @@ class SellMultipleDialog(QDialog):
             self.table = QTableWidget()
             self.table.setColumnCount(5)
             self.table.setHorizontalHeaderLabels(["商品名称", "型号", "单价", "库存", "销售数量"])
-            self.table.setColumnWidth(0, 180)
-            self.table.setColumnWidth(1, 100)
-            self.table.setColumnWidth(2, 70)
-            self.table.setColumnWidth(3, 50)
-            self.table.setColumnWidth(4, 80)
-            self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            self.table.setColumnWidth(0, 200)
+            self.table.setColumnWidth(1, 120)
+            self.table.setColumnWidth(2, 80)
+            self.table.setColumnWidth(3, 60)
+            self.table.setColumnWidth(4, 100)
+            # 名称列随窗口自动拉伸,保证窗口变大时能看全商品名称;其他列保持固定宽度
+            header = self.table.horizontalHeader()
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+            header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+            header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+            header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
             self.table.setRowCount(len(self.products))
             for i, p in enumerate(self.products):
                 self.table.setItem(i, 0, QTableWidgetItem(p["name"]))
@@ -912,8 +927,8 @@ class SellMultipleDialog(QDialog):
             )
 
         logo_url = self._get_logo_url()
-        # logo 缩到 1/2:原 72x72 → 36x36
-        logo_html = "<img src='" + logo_url + "' width='36' height='36' />" if logo_url else ""
+        # logo 再缩一倍:36x36 → 18x18
+        logo_html = "<img src='" + logo_url + "' width='18' height='18' />" if logo_url else ""
 
         # 用字符串拼接而非 .format(),避免 CSS 中的 { } 被当成占位符抛 KeyError。
         # body padding 控视觉留白(不能用 painter translate 控,QPainter 走设备像素)。
@@ -922,9 +937,10 @@ class SellMultipleDialog(QDialog):
             "  body { font-family: 'Microsoft YaHei'; font-size: 5pt; margin: 0; padding: 5mm 7mm; }"
             # 顶部:logo 在左、退货说明在右,排成一行(table 布局,QTextDocument 对 inline-block 支持不稳)
             "  .header-row { width: 100%; border-collapse: collapse; margin: 0 0 6pt 0; }"
-            # logo 左 padding 16em→8em(左移 8 个空格),右 padding 加大到 20pt 拉开与政策的间隔
-            "  .logo-cell { width: 50pt; vertical-align: middle; padding: 0 20pt 0 8em; }"
-            "  .policy-cell { vertical-align: middle; padding: 0; font-size: 4pt; color: #333; text-align: left; }"
+            # logo 左 padding 8em(左移 8 个空格),右 padding 20pt 拉开与政策的间隔
+            "  .logo-cell { width: 30pt; vertical-align: middle; padding: 0 20pt 0 8em; }"
+            # policy 左 padding 4em → logo 与退货说明之间再增 4 个空格间隔
+            "  .policy-cell { vertical-align: middle; padding: 0 0 0 4em; font-size: 4pt; color: #333; text-align: left; }"
             # 标题:12pt 居中加粗(用 p 而非 h1,避免 h1 默认大字号干扰)
             "  .title { font-size: 12pt; font-weight: bold; text-align: center; margin: 0 0 2pt 0; }"
             # 横线分隔(虚线)
@@ -937,10 +953,9 @@ class SellMultipleDialog(QDialog):
             "  .info-row { margin: 1pt 0; text-align: left; }"
             # 商品表:98% 宽,水平居中(用 HTML align="center",QTextDocument 不认 margin:auto 居中表)
             "  .main-table { width: 98%; border-collapse: collapse; table-layout: fixed; margin: 2pt 0 3pt 0; }"
-            # 谢谢惠顾:靠左对齐,右移 32em(原 24em + 8em),8 号字
-            "  .thanks { text-align: left; font-weight: bold; font-size: 8pt; margin: 5pt 0 3pt 0; padding-left: 32em; }"
-            # 页脚:靠左对齐,右移 22em(原 14em + 8em),6 号字,行间距 1pt
-            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: left; padding-left: 22em; }"
+            # 页脚:靠左对齐(margin-left:0),窄纸(58/80mm 小票)上不要再加左缩进,
+            # 否则内容会被右边界裁切
+            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: left; }"
             "</style>"
         )
 
@@ -982,10 +997,10 @@ class SellMultipleDialog(QDialog):
         )
 
         footer_html = (
-            "<p class='thanks' style='text-align:left; font-weight:bold; font-size:8pt; margin:5pt 0 3pt 0; padding-left:32em;'>谢谢惠顾!</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>☎ 电话: 18697706599 / 13584206088</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left; padding-left:22em;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
+            "<center><b>谢谢惠顾!</b></center>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>☎ 电话: 18697706599 / 13584206088</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
+            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
         )
 
         # 整体:顶部三块 → 横线 → 双栏信息 → 横线 → 表格 → 谢谢惠顾 → 横线 → 页脚

@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QLabel
 )
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QGuiApplication
 
 from ui.product_table import ProductTable
 from ui.query_window import TransactionQueryWindow
@@ -20,7 +20,12 @@ class MainWindow(QMainWindow):
 
     def init_ui(self):
         self.setWindowTitle("商品管理系统  ·  瓦片 / 地板砖 进销存管理")
-        self.setGeometry(60, 60, 1280, 760)
+        # 水平居中 + 垂直靠上,高度收一点避免 768 屏底部被任务栏遮挡
+        screen_geo = QGuiApplication.primaryScreen().availableGeometry()
+        win_w, win_h = 1280, 720
+        x = (screen_geo.width() - win_w) // 2
+        self.setGeometry(x, 0, win_w, win_h)
+        self.setMinimumSize(1100, 600)
 
         # 工具栏
         toolbar = QToolBar()

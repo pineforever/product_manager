@@ -2,7 +2,7 @@ import os
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QLabel, QMessageBox, QDialog, QToolTip,
-    QLineEdit
+    QLineEdit, QComboBox
 )
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QGuiApplication, QPixmap, QPainter, QFont, QColor, QCursor
@@ -20,6 +20,9 @@ class ProductTable(QWidget):
         self.category = category
         self.is_admin = is_admin
         self.current_user = current_user
+        # 分页状态
+        self.current_page = 0
+        self.per_page = 20
         self.init_ui()
 
     def init_ui(self):
@@ -77,6 +80,35 @@ class ProductTable(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(44)
         layout.addWidget(self.table)
 
+        # ── 分页底栏 ──
+        bottom_bar = QHBoxLayout()
+        bottom_bar.setSpacing(8)
+        bottom_bar.addStretch()
+
+        bottom_bar.addWidget(QLabel("每页"))
+        self.page_size_combo = QComboBox()
+        self.page_size_combo.addItems(["20", "50", "100"])
+        self.page_size_combo.setCurrentText(str(self.per_page))
+        self.page_size_combo.setFixedWidth(70)
+        self.page_size_combo.currentIndexChanged.connect(self._on_page_size_changed)
+        bottom_bar.addWidget(self.page_size_combo)
+        bottom_bar.addWidget(QLabel("条"))
+
+        bottom_bar.addSpacing(8)
+        self.prev_btn = QPushButton("上一页")
+        self.prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_btn.clicked.connect(self._prev_page)
+        bottom_bar.addWidget(self.prev_btn)
+        self.page_label = QLabel("第 1/1 页")
+        self.page_label.setStyleSheet("padding: 0 8px; color: #6b7280;")
+        bottom_bar.addWidget(self.page_label)
+        self.next_btn = QPushButton("下一页")
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.clicked.connect(self._next_page)
+        bottom_bar.addWidget(self.next_btn)
+
+        layout.addLayout(bottom_bar)
+
         self.setLayout(layout)
         self.load_data()
 
@@ -111,10 +143,13 @@ class ProductTable(QWidget):
     def load_data(self):
         # 只取数 + 渲染两段;过滤在 _render_table 里做
         self._all_products = get_products_by_category(self.category)
+        self.current_page = 0
         self._render_table()
 
     def _on_search_changed(self, text):
         # 搜索框变化时按当前关键字重新渲染,不清空 _all_products
+        # 搜索结果变了,回到第一页
+        self.current_page = 0
         self._render_table()
 
     def _filter_products(self):
@@ -135,7 +170,21 @@ class ProductTable(QWidget):
 
     def _render_table(self):
         products = self._filter_products()
-        self.table.setRowCount(len(products))
+        total = len(products)
+        pages = self._total_pages()
+
+        # 安全截断:若 current_page 越界(过滤/切换每页条数后可能发生),回退到末页
+        if pages > 0 and self.current_page >= pages:
+            self.current_page = pages - 1
+        if self.current_page < 0:
+            self.current_page = 0
+
+        # 取当前页切片
+        start = self.current_page * self.per_page
+        end = start + self.per_page
+        page_data = products[start:end]
+
+        self.table.setRowCount(len(page_data))
 
         total_stock = sum(p["stock"] for p in self._all_products)
         total_sold = sum(p["sold"] for p in self._all_products)
@@ -147,7 +196,7 @@ class ProductTable(QWidget):
                 f"库存(全部): {total_stock}  |  已销(全部): {total_sold}"
             )
 
-        for i, p in enumerate(products):
+        for i, p in enumerate(page_data):
             col = 0
             self.table.setItem(i, col, QTableWidgetItem(str(p["id"]))); col += 1
             self.table.setItem(i, col, QTableWidgetItem(p["name"])); col += 1
@@ -209,6 +258,39 @@ class ProductTable(QWidget):
             col += 1
 
             self._add_buttons(i, p, col)
+
+        self._update_page_buttons()
+
+    def _total_pages(self):
+        if self.per_page <= 0:
+            return 0
+        n = len(self._filter_products())
+        return (n + self.per_page - 1) // self.per_page
+
+    def _update_page_buttons(self):
+        pages = self._total_pages()
+        current = self.current_page + 1
+        self.page_label.setText(f"第 {current}/{pages} 页")
+        self.prev_btn.setEnabled(self.current_page > 0)
+        self.next_btn.setEnabled(self.current_page < pages - 1)
+
+    def _prev_page(self):
+        if self.current_page > 0:
+            self.current_page -= 1
+            self._render_table()
+
+    def _next_page(self):
+        if self.current_page < self._total_pages() - 1:
+            self.current_page += 1
+            self._render_table()
+
+    def _on_page_size_changed(self):
+        try:
+            self.per_page = int(self.page_size_combo.currentText())
+        except (ValueError, AttributeError):
+            return
+        self.current_page = 0
+        self._render_table()
 
     def _show_image(self, path):
         dlg = QDialog(self)

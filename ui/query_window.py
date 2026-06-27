@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem,
     QHeaderView, QMessageBox, QCheckBox, QWidget, QCalendarWidget
 )
-from PyQt6.QtCore import Qt, QDate, pyqtSignal
+from PyQt6.QtCore import Qt, QDate, QSize, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap, QFontMetrics
 from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 
@@ -23,11 +23,12 @@ from ui.style import primary_button
 
 
 class DateLineEdit(QWidget):
-    """日期输入:QLineEdit 直接显示 yyyy-MM-dd + 右侧按钮弹日历。
+    """日期输入:QLabel 显示 yyyy-MM-dd + 右侧按钮弹日历。
 
-    替换 QDateEdit:PyQt6 的 QDateEdit 内部用 section + 当前段高亮,
-    在某些字体/DPI 下会把数字渲染成点(或 0 缺字形),日期显示不全。
-    这里用纯 QLineEdit 把日期当普通字符串显示,绝不丢字符。
+    QDateEdit 在某些环境下会把数字渲染成点;
+    QLineEdit 在宽度不够时会把文字 elide 成 "..."(三个点)。
+    改用 QLabel 显示日期:QLabel 默认不省略,只会在控件外溢出裁切;
+    强制 setFixedWidth + Arial 字体,避免任何字体回退丢失字形。
     """
     dateChanged = pyqtSignal(str)
 
@@ -39,16 +40,18 @@ class DateLineEdit(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.line = QLineEdit(self._date.toString("yyyy-MM-dd"))
-        self.line.setReadOnly(True)
-        self.line.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.line.setFixedHeight(28)
-        layout.addWidget(self.line)
+        # 用 QLabel,不是 QLineEdit:QLabel 不会把多余文字 elide 成 "..."
+        self.label = QLabel(self._date.toString("yyyy-MM-dd"))
+        # 强制 Arial:任何机器上 Arial 都有完整的 0-9 + -,不会出现 0 缺字形
+        self.label.setFont(QFont("Arial", 11))
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.label, 1)  # stretch=1 占满
 
         self.btn = QToolButton(self)
         self.btn.setText("▼")
         self.btn.setFixedHeight(28)
-        self.btn.setFixedWidth(22)
+        self.btn.setFixedWidth(24)
         self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn.setStyleSheet(
             "QToolButton { border: none; border-left: 1px solid #d1d5db; "
@@ -58,10 +61,19 @@ class DateLineEdit(QWidget):
         self.btn.clicked.connect(self._popup)
         layout.addWidget(self.btn)
 
+        # 让点击 label 也能弹日历(用户友好)
+        self.label.mousePressEvent = lambda e: self._popup()
+
         self.cal = QCalendarWidget(self)
         self.cal.setWindowFlags(Qt.WindowType.Popup)
         self.cal.setSelectedDate(self._date)
         self.cal.clicked.connect(self._on_picked)
+        # 显式加大日历尺寸,防止两位数日期被截成 "..."
+        self.cal.setMinimumSize(QSize(300, 240))
+
+        # 固定高度 + 足够宽度,确保日期不会被挤压
+        self.setFixedHeight(28)
+        self.setMinimumWidth(170)
 
     def date(self) -> QDate:
         return self._date
@@ -71,10 +83,12 @@ class DateLineEdit(QWidget):
 
     def setDate(self, date: QDate):
         self._date = date
-        self.line.setText(date.toString("yyyy-MM-dd"))
+        self.label.setText(date.toString("yyyy-MM-dd"))
 
     def _popup(self):
         self.cal.setSelectedDate(self._date)
+        # 按 sizeHint 调整日历尺寸,确保日期数字完整可见
+        self.cal.resize(self.cal.sizeHint())
         pos = self.mapToGlobal(self.rect().bottomLeft())
         self.cal.move(pos)
         self.cal.show()
@@ -89,9 +103,9 @@ class TransactionQueryWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("销售记录查询")
-        # 高度从 680 减到 600,确保底部分页在 768 屏上不被任务栏裁掉
-        self.setGeometry(100, 80, 1280, 600)
-        self.setMinimumSize(1100, 520)
+        # 窗口宽度从 1280 收到 1080,让页面能完整看到
+        self.setGeometry(100, 80, 1080, 600)
+        self.setMinimumSize(1020, 520)
         self.all_data = []
         self.per_page = 10
         self.current_page = 0
@@ -178,6 +192,9 @@ class TransactionQueryWindow(QDialog):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # 允许点击表头(用于 ☑ 全选切换)
+        self.table.horizontalHeader().setSectionsClickable(True)
+        self.table.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
         # 行高 36(默认 44 偏大,压一点让分页在窗口缩小后仍可见)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setColumnCount(13)
@@ -237,8 +254,8 @@ class TransactionQueryWindow(QDialog):
         bottom_bar.addWidget(close_btn)
         layout.addLayout(bottom_bar)
 
-        # 列宽比例
-        col_widths = [36, 140, 50, 120, 90, 50, 70, 80, 70, 80, 90, 70, 80]
+        # 列宽比例(总 1006,适配 1080 宽窗口,避免出现横向滚动条)
+        col_widths = [36, 130, 50, 110, 80, 50, 70, 80, 70, 80, 90, 70, 80]
         for i, w in enumerate(col_widths):
             self.table.setColumnWidth(i, w)
 
@@ -291,6 +308,58 @@ class TransactionQueryWindow(QDialog):
         has_checked = len(checked) > 0
         self.print_btn.setEnabled(has_checked)
         self.export_btn.setEnabled(has_checked)
+        self._sync_header_checkbox()
+
+    def _is_row_checked(self, row: int) -> bool:
+        """判断指定行的复选框是否已勾选"""
+        w = self.table.cellWidget(row, 0)
+        if not w:
+            return False
+        return any(cb.checkState() == Qt.CheckState.Checked
+                   for cb in w.findChildren(QCheckBox))
+
+    def _sync_header_checkbox(self):
+        """根据当前页所有行的勾选状态,更新表头第一列字符:☐/☑/☒"""
+        header_item = self.table.horizontalHeaderItem(0)
+        if header_item is None:
+            return
+        total = self.table.rowCount()
+        if total == 0:
+            header_item.setText("☐")
+            return
+        checked = sum(1 for r in range(total) if self._is_row_checked(r))
+        if checked == 0:
+            header_item.setText("☐")
+        elif checked == total:
+            header_item.setText("☑")
+        else:
+            header_item.setText("☒")
+
+    def _on_header_clicked(self, index: int):
+        """点击表头第一列(☑)时:全选当前页 / 全不选当前页"""
+        if index != 0:
+            return
+        total = self.table.rowCount()
+        if total == 0:
+            return
+        # 当前是否全部已选 → 决定切换方向
+        all_checked = all(self._is_row_checked(r) for r in range(total))
+        target = (Qt.CheckState.Unchecked if all_checked
+                  else Qt.CheckState.Checked)
+        # 静默切换所有行,避免触发 N 次 _on_check_changed
+        self.table.blockSignals(True)
+        for r in range(total):
+            w = self.table.cellWidget(r, 0)
+            if not w:
+                continue
+            for cb in w.findChildren(QCheckBox):
+                cb.blockSignals(True)
+                cb.setCheckState(target)
+                cb.blockSignals(False)
+        self.table.blockSignals(False)
+        # 手动同步表头字符 + 按钮可用状态
+        self._sync_header_checkbox()
+        self._on_check_changed()
 
     def _get_checked_rows(self):
         checked = []
@@ -391,8 +460,18 @@ class TransactionQueryWindow(QDialog):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setItem(i, j + 1, item)
 
+            # 客户姓名(列 9)、客户电话(列 10) 加 tooltip:
+            # 即便被列宽省略,鼠标悬停也能看到完整内容
+            cust_name = row["customer_name"] or ""
+            cust_phone = row["customer_phone"] or ""
+            if cust_name:
+                self.table.item(i, 9).setToolTip(cust_name)
+            if cust_phone:
+                self.table.item(i, 10).setToolTip(cust_phone)
+
         self.table.blockSignals(False)
         self.table.resizeRowsToContents()
+        self._sync_header_checkbox()
         self._update_page_buttons()
 
     def export_excel(self):
