@@ -155,6 +155,33 @@ def record_transaction(pid, pname, pmodel, typ, qty, price, operator,
     finally:
         conn.close()
 
+def delete_transaction(tid):
+    """删除一笔流水并回退库存。
+    - 进货: stock -= qty
+    - 销货: stock += qty, sold -= qty
+    用 conn 事务保证原子性,任一失败整体回滚。
+    """
+    conn = get_connection()
+    try:
+        with conn:  # 自动 commit/rollback,保证流水与库存原子更新
+            row = conn.execute(
+                "SELECT product_id, type, quantity FROM transactions WHERE id=?",
+                (tid,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"流水 id={tid} 不存在")
+            pid, typ, qty = row["product_id"], row["type"], row["quantity"]
+            if typ == "buy":
+                conn.execute("UPDATE products SET stock=stock-? WHERE id=?", (qty, pid))
+            else:
+                conn.execute(
+                    "UPDATE products SET stock=stock+?, sold=sold-? WHERE id=?",
+                    (qty, qty, pid)
+                )
+            conn.execute("DELETE FROM transactions WHERE id=?", (tid,))
+    finally:
+        conn.close()
+
 def fix_transaction(tid, new_qty):
     conn = get_connection()
     row = conn.execute("SELECT product_id,type,quantity FROM transactions WHERE id=?",(tid,)).fetchone()

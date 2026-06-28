@@ -8,9 +8,14 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem,
     QHeaderView, QMessageBox, QCheckBox, QWidget, QCalendarWidget
 )
-from PyQt6.QtCore import Qt, QDate, QSize, pyqtSignal
-from PyQt6.QtGui import QFont, QPixmap, QFontMetrics
-from PyQt6.QtPrintSupport import QPrinter, QPrintPreviewDialog
+from PyQt6.QtCore import Qt, QDate, QSize, QSizeF, pyqtSignal, QPointF, QRectF, QLineF
+from PyQt6.QtGui import (
+    QFont, QPixmap, QFontMetrics, QPainter,
+    QTextDocument, QTextCursor, QTextBlockFormat, QTextCharFormat,
+    QTextTableFormat, QTextLength, QTextTableCellFormat, QColor, QBrush,
+    QTextFrameFormat,
+)
+from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 
 try:
     from openpyxl import Workbook
@@ -19,7 +24,7 @@ try:
 except ImportError:
     HAS_OPENPYXL = False
 
-from ui.style import primary_button
+from ui.style import primary_button, center_on_screen, install_center_on_show
 
 
 class DateLineEdit(QWidget):
@@ -104,13 +109,14 @@ class TransactionQueryWindow(QDialog):
         super().__init__(parent)
         self.setWindowTitle("销售记录查询")
         # 窗口宽度从 1280 收到 1080,让页面能完整看到
-        self.setGeometry(100, 80, 1080, 600)
         self.setMinimumSize(1020, 520)
         self.all_data = []
         self.per_page = 10
         self.current_page = 0
         self.init_ui()
         self.load_all()
+        # showEvent 钩子:每次显示时强制居中(应对 Qt 窗口管理器在 show 时重置位置)
+        install_center_on_show(self, 1080, 600)
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -537,153 +543,207 @@ class TransactionQueryWindow(QDialog):
         return os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "icons", "logo.png")
 
     def print_preview(self):
+        """直接打印(用 QPrintDialog 选打印机,不走 QPrintPreviewDialog 预览)。
+
+        之前用 QPrintPreviewDialog 会在中间弹一个预览窗口,用户嫌多此一举。
+        现在直接弹系统打印对话框 → 选打印机 → 立刻打印到打印机/PDF。
+        """
         checked = self._get_checked_rows()
         if not checked:
             QMessageBox.warning(self, "提示", "请先勾选要打印的记录")
             return
-        try:
-            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-            dlg = QPrintPreviewDialog(printer, self)
-            dlg.setWindowTitle("打印预览")
-            dlg.paintRequested.connect(lambda p: self._print_report(p, checked))
-            dlg.exec()
-        except Exception as e:
-            import traceback
-            QMessageBox.critical(self, "错误", f"打印失败:\n{e}\n{traceback.format_exc()}")
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dlg = QPrintDialog(printer, self)
+        dlg.setWindowTitle("打印销售记录")
+        if dlg.exec() == QPrintDialog.DialogCode.Accepted:
+            try:
+                self._print_report(printer, checked)
+            except Exception as e:
+                import traceback
+                QMessageBox.critical(
+                    self, "打印失败",
+                    f"打印过程中发生错误:\n{e}\n\n{traceback.format_exc()}"
+                )
 
     def _print_report(self, printer, rows):
+        """渲染销售记录查询报表到 printer。
+
+        走 QTextDocument + QTextTable 原生 API(同 dialogs.py RecordDialog._print_report
+        那条已验证过的路),不用直接 QPainter 画表格——手算行高/列宽/换页容易
+        出现"全黑堆一起"等渲染异常,QTextDocument 内部排版稳。
+
+        关键点(踩过坑):
+        1. PyQt6 没有 QTextDocument.print_(),改用 QPainter + drawContents。
+        2. painter.setWindow(0, 0, page_w_pt, page_h_pt) 必须设:
+           默认 1 单位 = 1 device pixel(1200 DPI),QTextDocument 按 pt 排版,
+           不设 setWindow 内容会画成 1/16.67 缩在左上角(memory: feedback-qtextdocument-print-scaling)。
+        3. _insert_table 返回时 cursor 停在 table 最后一个 cell 里,
+           必须重建 cursor 并 moveToEnd 跳到表格外再写汇总,否则汇总塞进 cell。
+        4. 异常处理:Qt signal/slot 吞掉 Python 异常,必须在 slot 内 QMessageBox
+           直接显示,不能 raise(memory: feedback-qt-signal-swallows-exceptions)。
+        """
+        painter = None
         try:
-            dpi = printer.resolution()
-            pt_to_px = dpi / 72.0
-
-            def to_px_y(y_pt):
-                return int(y_pt * pt_to_px)
-
-            def to_px_x(x_pt):
-                return int(x_pt * pt_to_px)
-
             page_rect = printer.pageRect(QPrinter.Unit.Point)
-            page_w = float(page_rect.width())
-            content_w = 400.0  # pt
-            left = (page_w - content_w) / 2.0
-            right = left + content_w
+            page_w = page_rect.width()
+            page_h = page_rect.height()
+            if page_w <= 0 or page_h <= 0:
+                page_w, page_h = 595, 842  # A4 fallback
 
-            body_font = QFont("Microsoft YaHei", 9)
-            bold_font = QFont("Microsoft YaHei", 10, QFont.Weight.Bold)
-            title_font = QFont("Microsoft YaHei", 14, QFont.Weight.Bold)
-            small_font = QFont("Microsoft YaHei", 8)
+            doc = QTextDocument()
+            doc.setTextWidth(page_w)
+            doc.setPageSize(QSizeF(page_w, page_h))
 
-            body_lh_px = QFontMetrics(body_font).height()
-            body_lh_pt = body_lh_px / pt_to_px
+            cursor = QTextCursor(doc)
 
+            # ① 标题:水平居中 + 11pt 加粗(用户要求比原 14pt 至少小 3 号)
+            title = "销售记录查询报表"
+            bf_title = QTextBlockFormat()
+            bf_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            cf_title = QTextCharFormat()
+            cf_title.setFont(QFont("Microsoft YaHei", 11, QFont.Weight.Bold))
+            cursor.insertBlock(bf_title)
+            cursor.insertText(title, cf_title)
+
+            # ② 元信息:日期范围 + 打印时间(居中,灰色)
+            range_text = (
+                f"日期范围: {self.date_from.date_str()} ~ {self.date_to.date_str()}  |  "
+                f"打印时间: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            )
+            bf_meta = QTextBlockFormat()
+            bf_meta.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            cf_meta = QTextCharFormat()
+            cf_meta.setFont(QFont("Microsoft YaHei", 8))
+            cf_meta.setForeground(QColor("#4b5563"))
+            cursor.insertBlock(bf_meta)
+            cursor.insertText(range_text, cf_meta)
+
+            # ③ 数据表:用 QTextTable 原生 API(边框稳、列宽可控、居中)
+            cursor.insertBlock(QTextBlockFormat())
+            self._insert_query_table(cursor, rows)
+
+            # ④ 汇总:必须重建 cursor 跳到表格外,否则被塞进最后一格
+            cursor = QTextCursor(doc)
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            total_qty = sum(r["quantity"] for r in rows)
+            total_amount = sum(r["quantity"] * r["price"] for r in rows)
+            summary = (
+                f"合计: {len(rows)} 条  |  总数量: {total_qty}  |  "
+                f"总金额: ¥{total_amount:,.2f}"
+            )
+            bf_summary = QTextBlockFormat()
+            bf_summary.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            bf_summary.setTopMargin(6)
+            bf_summary.setLeftMargin(15)
+            bf_summary.setRightMargin(15)
+            cf_summary = QTextCharFormat()
+            cf_summary.setFont(QFont("Microsoft YaHei", 8, QFont.Weight.Bold))
+            cursor.insertBlock(bf_summary)
+            cursor.insertText(summary, cf_summary)
+
+            # ⑤ 渲染:painter.setWindow 关键
             painter = QPainter()
             if not painter.begin(printer):
                 return
-
-            logo_path = self._get_logo_path()
-            if os.path.exists(logo_path):
-                logo = QPixmap(logo_path)
-                if not logo.isNull():
-                    logo_h = 40
-                    logo_w = int(logo_h * logo.width() / logo.height())
-                    painter.drawPixmap(to_px_x(left), 10, logo_w, logo_h, logo)
-
-            y_pt = 60.0
-
-            painter.setFont(title_font)
-            tfm = QFontMetrics(title_font)
-            title_text = "销售记录查询报表"
-            fw = tfm.horizontalAdvance(title_text)
-            x_pt_center = (page_w - fw / pt_to_px) / 2.0
-            painter.drawText(to_px_x(x_pt_center), to_px_y(y_pt) + tfm.ascent(), title_text)
-            y_pt += body_lh_pt * 2.0
-
-            painter.setFont(small_font)
-            sfm = QFontMetrics(small_font)
-            date_str = (f"查询日期: {self.date_from.date_str()} "
-                        f"~ {self.date_to.date_str()}")
-            painter.drawText(to_px_x(left), to_px_y(y_pt) + sfm.ascent(), date_str)
-            y_pt += body_lh_pt * 1.2
-
-            print_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            painter.drawText(to_px_x(left), to_px_y(y_pt) + sfm.ascent(),
-                             f"打印时间: {print_time}")
-            y_pt += body_lh_pt * 1.5
-
-            painter.setFont(bold_font)
-            fm = QFontMetrics(bold_font)
-            col_labels = ["日期时间", "类型", "商品名称", "型号",
-                          "数量", "单价", "金额", "操作员",
-                          "客户姓名", "电话", "状态", "已付"]
-            col_widths_pt = [50, 28, 50, 40, 28, 35, 42, 35, 40, 42, 32, 38]
-            total_col_pt = sum(col_widths_pt)
-            scale = content_w / total_col_pt  # >1 means table is wider than content_w
-            # scale < 1 means shrink
-
-            # header: x in pt
-            x_pt = left
-            for idx, cw in enumerate(col_widths_pt):
-                cw_px = int(cw * scale * pt_to_px)
-                painter.drawRect(to_px_x(x_pt), to_px_y(y_pt), cw_px, int(fm.height() * 1.2))
-                painter.drawText(to_px_x(x_pt) + 2, to_px_y(y_pt) + fm.ascent() + 1, col_labels[idx])
-                x_pt += cw
-
-            y_pt += fm.height() * 1.3
-            row_h = body_lh_pt * 1.1
-
-            painter.setFont(body_font)
-            bfm = QFontMetrics(body_font)
-            page_h = float(page_rect.height())
-
-            for ri, row in enumerate(rows):
-                if y_pt + row_h > page_h - 40:
-                    printer.newPage()
-                    y_pt = 30.0
-                    painter.setFont(bold_font)
-                    x_pt = left
-                    for idx, cw in enumerate(col_widths_pt):
-                        cw_px = int(cw * scale * pt_to_px)
-                        painter.drawRect(to_px_x(x_pt), to_px_y(y_pt), cw_px, int(fm.height() * 1.2))
-                        painter.drawText(to_px_x(x_pt) + 2, to_px_y(y_pt) + fm.ascent() + 1, col_labels[idx])
-                        x_pt += cw
-                    y_pt += fm.height() * 1.3
-                    painter.setFont(body_font)
-
-                x_pt = left
-                qty = row["quantity"]
-                price = row["price"]
-                amount = qty * price
-                created = (row["created_at"] or "")[:19]
-                typ = "进货" if row["type"] == "buy" else "销售"
-                values = [
-                    created, typ, row["product_name"] or "", row["product_model"] or "",
-                    str(qty), f"{price:,.2f}", f"{amount:,.2f}",
-                    row["operator"] or "", row["customer_name"] or "",
-                    row["customer_phone"] or "", row["payment_status"] or "",
-                    f"{row['paid_amount']:,.2f}",
-                ]
-                for cw, val in zip(col_widths_pt, values):
-                    cw_px = int(cw * scale * pt_to_px)
-                    elided = bfm.elidedText(val, Qt.TextElideMode.ElideRight, cw_px - 4)
-                    painter.drawText(to_px_x(x_pt) + 2, to_px_y(y_pt) + bfm.ascent(), elided)
-                    x_pt += cw
-
-                painter.drawLine(to_px_x(left), to_px_y(y_pt + row_h),
-                                 to_px_x(right), to_px_y(y_pt + row_h))
-                y_pt += row_h
-
-            y_pt += body_lh_pt * 0.5
-            painter.setFont(bold_font)
-            total_qty = sum(r["quantity"] for r in rows)
-            total_amount = sum(r["quantity"] * r["price"] for r in rows)
-            summary = f"合计: {len(rows)} 条  |  总数量: {total_qty}  |  总金额: {total_amount:,.2f}"
-            painter.drawText(to_px_x(left), to_px_y(y_pt) + bfm.ascent(), summary)
-
-            painter.end()
-        except Exception as e:
-            import traceback
             try:
+                painter.setWindow(0, 0, int(page_w), int(page_h))
+                doc.drawContents(painter)
+            finally:
                 painter.end()
-            except:
-                pass
-            raise RuntimeError(f"打印失败:\n{e}\n{traceback.format_exc()}") from e
+        except Exception as e:
+            # Qt signal/slot 吞异常 → 直接 QMessageBox 显示,不能 raise
+            import traceback
+            if painter is not None:
+                try:
+                    painter.end()
+                except Exception:
+                    pass
+            QMessageBox.critical(
+                self, "打印失败",
+                f"打印过程中发生错误:\n{e}\n\n{traceback.format_exc()}"
+            )
+
+    def _insert_query_table(self, cursor, rows):
+        """销售记录查询的报表表格:12 列(QTextTable 原生 API)。"""
+        border_brush = QBrush(QColor("black"))
+
+        headers = ["日期时间", "类型", "商品名称", "型号",
+                   "数量", "单价", "金额", "操作员",
+                   "客户姓名", "电话", "状态", "已付"]
+        # 列宽比例(%,总和 100)— 按内容长度分配
+        # 时间/操作员/客户姓名/电话较长,数字列较短
+        col_widths = [11, 5, 14, 9, 5, 7, 9, 7, 9, 9, 7, 8]
+
+        n_cols = len(headers)
+        n_rows = 1 + len(rows)
+
+        # 表格级格式:95% 宽度给居中留 5% 空间
+        tf = QTextTableFormat()
+        tf.setBorder(1.0)
+        tf.setBorderBrush(border_brush)
+        tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        tf.setCellSpacing(0)
+        tf.setCellPadding(2)
+        tf.setWidth(QTextLength(QTextLength.Type.PercentageLength, 95))
+        tf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        tf.setColumnWidthConstraints(
+            [QTextLength(QTextLength.Type.PercentageLength, w) for w in col_widths]
+        )
+
+        table = cursor.insertTable(n_rows, n_cols, tf)
+
+        def write_cell(cell, text, *, bold=False, bg=None, font_pt=5, align_hcenter=True):
+            tcf = QTextTableCellFormat()
+            if bg:
+                tcf.setBackground(QColor(bg))
+            tcf.setBorder(0.6)
+            tcf.setBorderBrush(border_brush)
+            tcf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            tcf.setPadding(1)
+            cell.setFormat(tcf)
+            cc = cell.firstCursorPosition()
+            cf = QTextCharFormat()
+            if bold:
+                cf.setFontWeight(700)
+            cf.setFont(QFont("Microsoft YaHei", font_pt))
+            cc.insertText(str(text), cf)
+            # block 对齐
+            cc2 = cell.firstCursorPosition()
+            bf = QTextBlockFormat()
+            if align_hcenter:
+                bf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            else:
+                bf.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            cc2.setBlockFormat(bf)
+
+        # 表头:灰底加粗 5pt
+        for c, h in enumerate(headers):
+            write_cell(table.cellAt(0, c), h, bold=True, bg="#e5e7eb", font_pt=5)
+
+        # 数据行:6pt 微软雅黑,完整内容(列宽自适应换行,不省略)
+        for r_idx, r in enumerate(rows, 1):
+            qty = r["quantity"]
+            price = r["price"]
+            amount = qty * price
+            paid = r.get("paid_amount") or 0
+            created = (r.get("created_at") or "")[:19] or "—"
+            typ_text = "进货" if r["type"] == "buy" else "销售"
+            values = [
+                created,
+                typ_text,
+                r.get("product_name") or "—",
+                r.get("product_model") or "—",
+                str(qty),
+                f"{price:,.2f}",
+                f"{amount:,.2f}",
+                r.get("operator") or "—",
+                r.get("customer_name") or "—",
+                r.get("customer_phone") or "—",
+                r.get("payment_status") or "—",
+                f"{paid:,.2f}",
+            ]
+            for c, v in enumerate(values):
+                # 数字/时间列居中,文本列居左
+                is_text_col = c in (2, 3, 7, 8, 9, 10)  # 商品名/型号/操作员/客户/电话/状态
+                write_cell(table.cellAt(r_idx, c), v, font_pt=6,
+                           align_hcenter=not is_text_col)

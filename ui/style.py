@@ -10,6 +10,7 @@
     例如操作列的"修改/删除"按钮、详情列的橙色等带语义的样式由各页面自己设。
 """
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QGuiApplication
 
 
 # ============== 配色 ==============
@@ -336,3 +337,50 @@ def primary_button(button) -> None:
     """
     button.setObjectName("primary")
     button.setCursor(__import__("PyQt6.QtCore", fromlist=["Qt"]).Qt.CursorShape.PointingHandCursor)
+
+
+def center_on_screen(widget, width: int, height: int) -> None:
+    """把 widget 居中显示在主屏幕可用区域。
+
+    规则:
+    - 水平永远居中。
+    - 垂直:高度 <= 屏幕可用高度时居中;超出时靠顶部对齐(y=0),
+      保证大屏上弹窗顶部始终可见,不会被任务栏/屏幕边缘遮挡。
+
+    用 availableGeometry 而非 screenGeometry,避开任务栏区域。
+    """
+    screen_geo = QGuiApplication.primaryScreen().availableGeometry()
+    x = screen_geo.x() + (screen_geo.width() - width) // 2
+    if height <= screen_geo.height():
+        y = screen_geo.y() + (screen_geo.height() - height) // 2
+    else:
+        y = screen_geo.y()
+    widget.setGeometry(x, y, width, height)
+
+
+def install_center_on_show(widget, width: int, height: int) -> None:
+    """安装 showEvent 钩子:每次显示时强制居中。
+
+    为什么需要这个:QDialog 在 showEvent 阶段会被 Qt 窗口管理器
+    (特别是 Windows)重新定位,导致 init_ui 里 setGeometry 设置的
+    居中位置被覆盖。必须在 showEvent 里再次设置才能保证最终位置正确。
+
+    钩子只在 widget 自己的 showEvent 上加,不修改类继承,实例独立。
+    """
+    original = widget.showEvent
+
+    def _wrapped(event):
+        # 先让原 showEvent 跑(让 Qt 完成窗口管理器的定位),
+        # 然后用 move() 校正位置(只改位置不改尺寸,不影响 layout)。
+        try:
+            original(event)
+        finally:
+            screen_geo = QGuiApplication.primaryScreen().availableGeometry()
+            x = screen_geo.x() + (screen_geo.width() - width) // 2
+            if height <= screen_geo.height():
+                y = screen_geo.y() + (screen_geo.height() - height) // 2
+            else:
+                y = screen_geo.y()
+            widget.move(x, y)
+
+    widget.showEvent = _wrapped

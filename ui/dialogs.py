@@ -7,13 +7,14 @@ from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
     QInputDialog, QWidget, QCheckBox
 )
-from PyQt6.QtCore import Qt, pyqtSlot, QSizeF, QMarginsF
-from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QGuiApplication
-from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
+from PyQt6.QtCore import Qt, pyqtSlot, QSizeF, QMarginsF, QDate
+from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextDocument, QTextCursor, QTextTable, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QTextTableFormat, QTextTableCellFormat, QTextBlockFormat, QTextCharFormat, QTextLength, QColor, QTextFormat, QGuiApplication, QFontMetrics
+from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 
-from ui.style import primary_button
+from ui.style import primary_button, center_on_screen, install_center_on_show
 from models.database import get_products_by_category, get_all_products
 from ui.categories import CATEGORIES
+from ui.query_window import DateLineEdit, TransactionQueryWindow
 
 
 # ============================================================
@@ -106,6 +107,9 @@ class ProductDialog(QDialog):
         remark_row.addWidget(self.remark_input)
         layout.addLayout(remark_row)
 
+        # 弹性空间:把按钮推到 dialog 底部
+        layout.addStretch(1)
+
         # 按钮
         btns = QHBoxLayout()
         btns.addStretch()
@@ -123,6 +127,8 @@ class ProductDialog(QDialog):
         layout.addLayout(btns)
 
         self.setLayout(layout)
+        # showEvent 钩子:每次显示时强制居中(应对 Qt 窗口管理器在 show 时重置位置)
+        install_center_on_show(self, 540, 600)
 
     def _row(self, grid, label, row, widget):
         lbl = QLabel(label)
@@ -611,16 +617,13 @@ class SellMultipleDialog(QDialog):
     def init_ui(self):
         title = "进货" if self.trans_type == "buy" else "销货"
         self.setWindowTitle(title)
-        # 水平居中 + 垂直靠上,基于当前屏幕可用区域计算
-        screen_geo = QGuiApplication.primaryScreen().availableGeometry()
+        # 水平居中 + 垂直居中(高度超出屏幕时靠顶部),基于当前屏幕可用区域计算
         if self.is_single:
             win_w, win_h = 700, 520
             self.setMinimumSize(620, 460)
         else:
             win_w, win_h = 800, 640
             self.setMinimumSize(720, 560)
-        x = (screen_geo.width() - win_w) // 2
-        self.setGeometry(x, 0, win_w, win_h)
         self.setModal(True)
 
         layout = QVBoxLayout()
@@ -753,6 +756,9 @@ class SellMultipleDialog(QDialog):
             pg.addWidget(self.supplier_phone_input, 0, 3)
             layout.addLayout(pg)
 
+        # 弹性空间:把按钮推到 dialog 底部(配合 addStretch(1) 让内容撑开)
+        layout.addStretch(1)
+
         # ---------- Buttons ----------
         btns = QHBoxLayout()
         btns.addStretch()
@@ -771,6 +777,8 @@ class SellMultipleDialog(QDialog):
 
         self.setLayout(layout)
         self._update_summary()
+        # showEvent 钩子:每次显示时强制居中(应对 Qt 窗口管理器在 show 时重置位置)
+        install_center_on_show(self, win_w, win_h)
 
     def _update_summary(self):
         if self.is_single:
@@ -1323,6 +1331,11 @@ class RecordDialog(QDialog):
         super().__init__()
         self.product = product
         self.is_admin = is_admin
+        # 分页状态 + 缓存当前过滤结果(切 tab 时不重新查 DB)
+        self.current_page = 0
+        self.per_page = 20
+        self.records_buy = []
+        self.records_sell = []
         self.init_ui()
 
     def init_ui(self):
@@ -1404,6 +1417,31 @@ class RecordDialog(QDialog):
         row2.addStretch()
         filter_box.addLayout(row2)
 
+        # 第三行:日期范围(默认一年内) + 全局查询 + 重置
+        row3 = QHBoxLayout()
+        row3.addWidget(QLabel("起始日期:"))
+        self.date_from = DateLineEdit(QDate.currentDate().addYears(-1))
+        self.date_from.setMinimumWidth(170)
+        row3.addWidget(self.date_from)
+        row3.addSpacing(8)
+        row3.addWidget(QLabel("结束日期:"))
+        self.date_to = DateLineEdit(QDate.currentDate())
+        self.date_to.setMinimumWidth(170)
+        row3.addWidget(self.date_to)
+        row3.addSpacing(8)
+
+        global_query_btn = QPushButton("全局查询")
+        global_query_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        global_query_btn.clicked.connect(self._open_global_query)
+        row3.addWidget(global_query_btn)
+
+        reset_btn = QPushButton("重置")
+        reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_btn.clicked.connect(self._reset_filter)
+        row3.addWidget(reset_btn)
+        row3.addStretch()
+        filter_box.addLayout(row3)
+
         layout.addLayout(filter_box)
 
         # Tab：销货 / 进货
@@ -1412,25 +1450,69 @@ class RecordDialog(QDialog):
         self.sell_table = self._make_table()
         self.tabs.addTab(self.sell_table, "销货记录")
         self.tabs.addTab(self.buy_table, "进货记录")
-        layout.addWidget(self.tabs)
+        # 切 tab 时刷新分页(每 tab 各自的分页状态)
+        self.tabs.currentChanged.connect(lambda _idx: self._render_current_page())
+        layout.addWidget(self.tabs, 1)  # stretch=1 让 tabs 撑满中间区,推按钮到底部
 
-        # 底部按钮栏：打印 + 导出Excel
+        # 底部按钮栏:打印 + 导出Excel + 分页
+        # 按钮缩小(覆盖全局 padding 5px 14px + 设窄 fixedWidth),保证整行完整显示不被裁剪
+        _small_btn_qss = (
+            "QPushButton { padding: 2px 6px; font-size: 12px; }"
+            "QPushButton:hover { padding: 2px 6px; font-size: 12px; }"
+            "QPushButton:pressed { padding: 2px 6px; font-size: 12px; }"
+        )
         btn_layout = QHBoxLayout()
         self.print_btn = QPushButton("打印(0)")
-        self.print_btn.setFixedWidth(120)
+        self.print_btn.setFixedWidth(80)
+        self.print_btn.setFixedHeight(26)
+        self.print_btn.setStyleSheet(_small_btn_qss)
         self.print_btn.setEnabled(False)
         self.print_btn.clicked.connect(self._do_print_selected)
         self.export_btn = QPushButton("导出Excel(0)")
-        self.export_btn.setFixedWidth(120)
+        self.export_btn.setFixedWidth(95)
+        self.export_btn.setFixedHeight(26)
+        self.export_btn.setStyleSheet(_small_btn_qss)
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(self._do_export_excel)
         btn_layout.addWidget(self.print_btn)
         btn_layout.addWidget(self.export_btn)
         btn_layout.addStretch()
+
+        # 分页(右上角,显示当前 tab 的分页信息)
+        btn_layout.addWidget(QLabel("每页"))
+        self.page_size_combo = QComboBox()
+        self.page_size_combo.addItems(["10", "20", "50", "100"])
+        self.page_size_combo.setCurrentText(str(self.per_page))
+        self.page_size_combo.setFixedWidth(55)
+        self.page_size_combo.setFixedHeight(26)
+        self.page_size_combo.currentIndexChanged.connect(
+            lambda _i: self._on_page_size_changed(self.page_size_combo.currentText())
+        )
+        btn_layout.addWidget(self.page_size_combo)
+        btn_layout.addWidget(QLabel("条"))
+        self.prev_btn = QPushButton("上一页")
+        self.prev_btn.setFixedWidth(60)
+        self.prev_btn.setFixedHeight(26)
+        self.prev_btn.setStyleSheet(_small_btn_qss)
+        self.prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_btn.clicked.connect(self._prev_page)
+        btn_layout.addWidget(self.prev_btn)
+        self.page_label = QLabel("第 1/1 页")
+        self.page_label.setStyleSheet("padding: 0 6px; color: #6b7280; font-size: 12px;")
+        btn_layout.addWidget(self.page_label)
+        self.next_btn = QPushButton("下一页")
+        self.next_btn.setFixedWidth(60)
+        self.next_btn.setFixedHeight(26)
+        self.next_btn.setStyleSheet(_small_btn_qss)
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.clicked.connect(self._next_page)
+        btn_layout.addWidget(self.next_btn)
         layout.addLayout(btn_layout)
 
         self.setLayout(layout)
         self.load_records()
+        # showEvent 钩子:每次显示时强制居中(应对 Qt 窗口管理器在 show 时重置位置)
+        install_center_on_show(self, 1100, 600)
 
     def _make_table(self):
         tbl = QTableWidget()
@@ -1455,7 +1537,7 @@ class RecordDialog(QDialog):
         tbl.setColumnWidth(10, 80)  # 付款情况
         tbl.setColumnWidth(11, 80)  # 付款金额
         if self.is_admin:
-            tbl.setColumnWidth(12, 60)  # 操作
+            tbl.setColumnWidth(12, 100)  # 操作(2 个 38px 按钮 + 间距 + 左右各 10px 边距,分布合理)
         tbl.horizontalHeader().setStretchLastSection(False)
         tbl.horizontalHeader().setSectionsClickable(True)
         tbl.horizontalHeader().sectionClicked.connect(self._on_header_click)
@@ -1484,42 +1566,207 @@ class RecordDialog(QDialog):
                     break
 
     def _do_print_selected(self):
+        """打印选中的记录为正式报表(表格 + 表头 + 汇总 + 自动分页)。
+
+        用 QTextDocument + HTML 渲染,避免 QPainter + pt_to_px 在
+        printer.resolution() 异常时画到 0,0 导致 QPrintPreviewDialog 重绘崩溃。
+        QTextDocument 由 Qt 内部处理 DPI / 分页 / 字体,稳定可靠。
+        """
         tbl = self.tabs.currentWidget()
         rows = self._get_checked_rows(tbl)
         if not rows:
             return
-        from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        dlg = QPrintDialog(printer)
-        if dlg.exec() != QPrintDialog.DialogCode.Accepted:
-            return
-        lines = ["=" * 50, "       商品销货单（批量）", "=" * 50]
-        for r in rows:
-            lines.append(
-                f"{r['product_name']} | {r.get('product_model','—')} | "
-                f"数量:{r['quantity']} | 单价:¥{r['price']:.2f} | "
-                f"客户:{r.get('customer_name','—')} | "
-                f"电话:{r.get('customer_phone','—')} | "
-                f"付款:{r.get('payment_status','—')} | "
-                f"实付:¥{r.get('paid_amount') or 0:.2f}"
-            )
-        lines.append("=" * 50)
+        try:
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            dlg = QPrintDialog(printer, self)
+            dlg.setWindowTitle("打印操作记录")
+            if dlg.exec() != QPrintDialog.DialogCode.Accepted:
+                return
+            self._print_report(printer, rows)
+            QMessageBox.information(self, "完成", f"已发送 {len(rows)} 条记录到打印机")
+        except Exception as e:
+            import traceback
+            QMessageBox.critical(self, "错误", f"打印失败:\n{e}\n{traceback.format_exc()}")
+
+    def _print_report(self, printer, rows):
+        """用 QTextDocument + QTextTable 原生 API 渲染报表。
+
+        报表结构(自上而下):
+          ① 标题(14pt 加粗,仅 "操作记录报表 - 商品名",不含汇总信息)
+          ② 元信息(9pt 灰,日期范围 + 打印时间,不含汇总信息)
+          ③ 数据表(95% 宽,水平居中,边框 + 列宽比例,表头 5pt / 数据 6pt)
+          ④ 汇总(10pt 加粗,合计/总数量/总金额/已付,放在表格底部)
+
+        关键点(踩过坑):
+        1. PyQt6 没有 QTextDocument.print_(),改用 QPainter + drawContents。
+        2. painter.setWindow(0, 0, page_w_pt, page_h_pt) 必须设:
+           默认 1 单位 = 1 device pixel(1200 DPI),QTextDocument 按 pt 排版,
+           不设 setWindow 内容会画成 1/16.67 缩在左上角(memory: feedback-qtextdocument-print-scaling)。
+        3. 表格用 QTextTable 原生 API(QTextDocument 对 CSS class border 支持差,
+           即使内联 style 也偶发不画)。原生 API 边框 100% 稳定。
+        """
+        doc = QTextDocument()
+        page_rect = printer.pageRect(QPrinter.Unit.Point)
+        page_w = page_rect.width()
+        page_h = page_rect.height()
+        if page_w <= 0:
+            page_w, page_h = 595, 842  # A4 fallback
+        doc.setTextWidth(page_w)
+        doc.setPageSize(QSizeF(page_w, page_h))
+
+        cursor = QTextCursor(doc)
+
+        # ① 标题:水平居中 + 14pt 加粗
+        title = f"操作记录报表 - {self.product['name']}"
+        bf_title = QTextBlockFormat()
+        bf_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        cf_title = QTextCharFormat()
+        cf_title.setFont(QFont("Microsoft YaHei", 14, QFont.Weight.Bold))
+        cursor.insertBlock(bf_title)
+        cursor.insertText(title, cf_title)
+
+        # ② 元信息:只显示日期范围 + 打印时间(居中,灰色)
+        # 移除"共 X 条",与底部汇总重复;汇总信息全部移到表格底部展示
+        range_text = (
+            f"日期范围: {self.date_from.date_str()} ~ {self.date_to.date_str()}  |  "
+            f"打印时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        )
+        bf_meta = QTextBlockFormat()
+        bf_meta.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        cf_meta = QTextCharFormat()
+        cf_meta.setFont(QFont("Microsoft YaHei", 9))
+        cf_meta.setForeground(QColor("#4b5563"))
+        cursor.insertBlock(bf_meta)
+        cursor.insertText(range_text, cf_meta)
+
+        # ③ 数据表:用 QTextTable 原生 API(边框稳、列宽可控、居中)
+        cursor.insertBlock(QTextBlockFormat())
+        self._insert_report_table(cursor, rows)
+
+        # ④ 汇总:与表格内容同字号(4pt),左缩进与表格左边对齐
+        # 关键:_insert_report_table 返回时 cursor 停在 table 最后一个 cell 里,
+        # 直接 insertBlock 会把汇总塞进 cell(看似合并到产品标题单元格)。
+        # 必须重建 cursor 并 moveToEnd 跳到表格外,才能保证汇总在表格下方。
+        # 同样的坑见 SellMultipleDialog._render_html 的注释 "避免 cell cursor 位置错乱"。
+        cursor = QTextCursor(doc)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        total_qty = sum(r["quantity"] for r in rows)
+        total_amount = sum(r["quantity"] * r["price"] for r in rows)
+        total_paid = sum(r.get("paid_amount") or 0 for r in rows)
+        summary = (
+            f"合计: {len(rows)} 条  |  总数量: {total_qty}  |  "
+            f"总金额: ¥{total_amount:,.2f}  |  已付: ¥{total_paid:,.2f}"
+        )
+        bf_summary = QTextBlockFormat()
+        bf_summary.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        bf_summary.setTopMargin(6)
+        # 表格居中:左缩进 = (页宽 - 表宽) / 2 ≈ 15pt(表格 95% + A4),
+        # 让汇总和表格左边对齐,不会被裁切到右边界外。
+        bf_summary.setLeftMargin(15)
+        bf_summary.setRightMargin(15)
+        cf_summary = QTextCharFormat()
+        cf_summary.setFont(QFont("Microsoft YaHei", 4, QFont.Weight.Bold))
+        cursor.insertBlock(bf_summary)
+        cursor.insertText(summary, cf_summary)
+
+        # ⑤ 渲染:painter.setWindow 关键,否则内容画成 1/16.67 大小
         painter = QPainter()
         if not painter.begin(printer):
             return
-        font = QFont("Courier New", 9)
-        painter.setFont(font)
-        fm = painter.fontMetrics()
-        line_h = fm.descent() + fm.ascent() + 4
-        y = 100
-        for line in lines:
-            if y + line_h > printer.pageRect(QPrinter.Unit.Point).height() - 60:
-                printer.newPage()
-                y = 100
-            painter.drawText(80, int(y + fm.ascent()), line)
-            y += line_h
-        painter.end()
-        QMessageBox.information(self, "完成", f"已发送 {len(rows)} 条记录到打印机")
+        try:
+            painter.setWindow(0, 0, int(page_w), int(page_h))
+            doc.drawContents(painter)
+        finally:
+            painter.end()
+
+    def _insert_report_table(self, cursor, rows):
+        """用 QTextTable 插入报表数据表:水平居中、列宽比例合理、单元格边框稳。
+
+        为什么不走 HTML:QTextDocument 的 HTML 解析器对 class border 支持差,
+        即使内联 style 也偶发不画边框;QTextTable 原生 API 边框 100% 稳定。
+
+        居中坑:width=100% 时 setAlignment(AlignHCenter) 没有可分配空间,
+        表格看着"靠左"。这里把 width 设为 92% 留 8% 给居中分配。
+        """
+        from PyQt6.QtGui import (
+            QTextTableFormat, QTextTableCellFormat, QTextLength,
+            QTextFrameFormat, QBrush, QColor,
+        )
+
+        headers = ["产品", "型号", "数量", "单价", "金额", "客户姓名", "电话", "付款", "已付"]
+        # 列宽比例(%,总和 100)— 按典型内容长度分配:
+        # 产品名最长(地址/全称),给 22%;型号 8%;数字列各 5-10%;付款/已付较长
+        col_widths = [22, 8, 5, 9, 10, 10, 10, 12, 14]
+        n_cols = len(headers)
+        n_rows = 1 + len(rows)
+        border_brush = QBrush(QColor("black"))
+
+        # 表格级格式:95% 宽度给居中留 5% 空间
+        tf = QTextTableFormat()
+        tf.setBorder(1.2)
+        tf.setBorderBrush(border_brush)
+        tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+        tf.setCellSpacing(0)
+        tf.setCellPadding(2)
+        tf.setWidth(QTextLength(QTextLength.Type.PercentageLength, 95))
+        tf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        tf.setColumnWidthConstraints(
+            [QTextLength(QTextLength.Type.PercentageLength, w) for w in col_widths]
+        )
+
+        table = cursor.insertTable(n_rows, n_cols, tf)
+
+        def write_cell(cell, text, *, bold=False, bg=None, border_w=0.6, pad=2, font_pt=5):
+            """设 cell 边框/背景/字体/对齐,稳定可靠。
+
+            字号策略:表头 5pt 加粗,数据 4pt(打印紧凑报表专用)。
+            防行高被撑开:小 padding + 小字号 + 字段截断(在调用处 _trunc)。
+            注:PyQt6 QTextCharFormat 没有 setTextOption(NoWrap),
+            截断已保证内容不超长,无需再加 wrap 控制。
+            """
+            tcf = QTextTableCellFormat()
+            if bg:
+                tcf.setBackground(QColor(bg))
+            tcf.setBorder(border_w)
+            tcf.setBorderBrush(border_brush)
+            tcf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            tcf.setPadding(pad)
+            cell.setFormat(tcf)
+            cc = cell.firstCursorPosition()
+            cf = QTextCharFormat()
+            if bold:
+                cf.setFontWeight(700)
+            cf.setFont(QFont("Microsoft YaHei", font_pt))
+            cc.insertText(str(text), cf)
+            # block 居中
+            cc2 = cell.firstCursorPosition()
+            bf = QTextBlockFormat()
+            bf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            cc2.setBlockFormat(bf)
+
+        # 表头:灰底加粗,5pt
+        for c, h in enumerate(headers):
+            write_cell(table.cellAt(0, c), h, bold=True, bg="#e5e7eb", font_pt=5)
+
+        # 数据行:6pt 微软雅黑。不截断 — 让列宽自适应内容,
+        # 长产品名/地址会自动换行(整张表的行高按内容自适应,符合用户要求"不要省略号")
+        for r_idx, r in enumerate(rows, 1):
+            amount = r["quantity"] * r["price"]
+            paid = r.get("paid_amount") or 0
+            typ_text = "销货" if r["type"] == "sell" else "进货"
+            values = [
+                r["product_name"] or "",                            # 产品(完整)
+                r.get("product_model") or "—",                     # 型号(完整)
+                str(r["quantity"]),
+                f"{r['price']:,.2f}",
+                f"{amount:,.2f}",
+                r.get("customer_name") or "—",                      # 客户姓名(完整)
+                r.get("customer_phone") or "—",                     # 电话(完整)
+                f"{typ_text}·{r.get('payment_status') or '—'}",     # 付款(完整)
+                f"{paid:,.2f}",
+            ]
+            for c, v in enumerate(values):
+                write_cell(table.cellAt(r_idx, c), v, font_pt=6)
 
     def _do_export_excel(self):
         tbl = self.tabs.currentWidget()
@@ -1585,10 +1832,16 @@ class RecordDialog(QDialog):
         from models.database import get_transactions
         type_map = {"全部": None, "进货": "buy", "销货": "sell"}
         typ = type_map[self.type_combo.currentText()]
+        # 日期范围(包含结束日全天 → date_to 拼 23:59:59,
+        # 否则 SQLite 字符串比较会少最后一天)
+        date_from = self.date_from.date_str()
+        date_to = self.date_to.date_str() + " 23:59:59"
 
         records = get_transactions(
             pid=self.product["id"],
             typ=typ,
+            date_from=date_from,
+            date_to=date_to,
             product_name=self.f_product_name.text().strip() or None,
             product_model=self.f_model.text().strip() or None,
             customer_name=self.f_customer.text().strip() or None,
@@ -1597,19 +1850,108 @@ class RecordDialog(QDialog):
             payment_status=self.f_payment.currentText() if self.f_payment.currentText() != "全部" else None,
         )
 
-        buy_rows = [r for r in records if r["type"] == "buy"]
-        sell_rows = [r for r in records if r["type"] == "sell"]
+        # 缓存 buy/sell 全量(分页用),渲染当前页
+        self.records_buy = [r for r in records if r["type"] == "buy"]
+        self.records_sell = [r for r in records if r["type"] == "sell"]
+        self.current_page = 0
+        self._render_current_page()
 
-        self._fill_table(self.buy_table, buy_rows)
-        self._fill_table(self.sell_table, sell_rows)
-
-        total_in = sum(r["quantity"] * r["price"] for r in buy_rows)
-        total_out = sum(r["quantity"] * r["price"] for r in sell_rows)
+        total_in = sum(r["quantity"] * r["price"] for r in self.records_buy)
+        total_out = sum(r["quantity"] * r["price"] for r in self.records_sell)
         self.summary_label.setText(
-            f"进货: {len(buy_rows)} 条 / ¥{total_in:.2f}  |  "
-            f"销货: {len(sell_rows)} 条 / ¥{total_out:.2f}  |  "
+            f"进货: {len(self.records_buy)} 条 / ¥{total_in:.2f}  |  "
+            f"销货: {len(self.records_sell)} 条 / ¥{total_out:.2f}  |  "
             f"利润: ¥{total_out - total_in:.2f}"
         )
+
+    def _reset_filter(self):
+        """重置所有筛选条件(日期/类型/产品/客户/住址/电话/付款),重查全表。"""
+        self.type_combo.setCurrentIndex(0)
+        self.f_product_name.clear()
+        self.f_model.clear()
+        self.f_customer.clear()
+        self.f_address.clear()
+        self.f_phone.clear()
+        self.f_payment.setCurrentIndex(0)
+        self.date_from.setDate(QDate.currentDate().addYears(-1))
+        self.date_to.setDate(QDate.currentDate())
+        self.load_records()
+
+    def _open_global_query(self):
+        """打开全局操作记录查询窗口(不限定商品)。"""
+        dlg = TransactionQueryWindow(self)
+        dlg.exec()
+
+    # ── 分页 ─────────────────────────────────────
+    def _current_records(self):
+        """返回当前 tab 对应的全量记录(切 tab 不重新查 DB)。"""
+        if self.tabs.currentIndex() == 0:
+            return self.records_sell
+        return self.records_buy
+
+    def _render_current_page(self):
+        """取当前 tab 当前页的数据,填表 + 更新分页 UI。"""
+        all_recs = self._current_records()
+        total = len(all_recs)
+        pages = max(1, (total + self.per_page - 1) // self.per_page) if total else 1
+        # 越界保护(过滤/分页变化后)
+        if self.current_page >= pages:
+            self.current_page = pages - 1
+        if self.current_page < 0:
+            self.current_page = 0
+        start = self.current_page * self.per_page
+        page = all_recs[start:start + self.per_page]
+        tbl = self.tabs.currentWidget()
+        self._fill_table(tbl, page)
+        self.page_label.setText(f"第 {self.current_page + 1}/{pages} 页")
+        self.prev_btn.setEnabled(self.current_page > 0)
+        self.next_btn.setEnabled(self.current_page < pages - 1)
+        # 不在这里调 _update_print_export_buttons,_fill_table 末尾会调
+
+    def _prev_page(self):
+        if self.current_page > 0:
+            self.current_page -= 1
+            self._render_current_page()
+
+    def _next_page(self):
+        all_recs = self._current_records()
+        pages = max(1, (len(all_recs) + self.per_page - 1) // self.per_page) if all_recs else 1
+        if self.current_page < pages - 1:
+            self.current_page += 1
+            self._render_current_page()
+
+    def _on_page_size_changed(self, text):
+        try:
+            self.per_page = int(text)
+        except (ValueError, TypeError):
+            return
+        self.current_page = 0
+        self._render_current_page()
+
+    def _delete_record(self, record):
+        """删除一笔流水,同步回退库存(进货减库存,销货加库存并减已卖)。
+        数据库层用 with conn 事务保证原子性。
+        """
+        amount = record["quantity"] * record["price"]
+        typ_text = "销货" if record["type"] == "sell" else "进货"
+        reply = QMessageBox.question(
+            self, "确认删除",
+            f"确定删除这笔「{record['product_name']}」{typ_text}记录吗?\n"
+            f"数量: {record['quantity']}  金额: ¥{amount:.2f}\n"
+            f"此操作会同步回退库存,且不可恢复。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from models.database import delete_transaction
+            delete_transaction(record["id"])
+        except Exception as e:
+            QMessageBox.critical(self, "删除失败", str(e))
+            return
+        QMessageBox.information(self, "完成", "记录已删除,库存已回退")
+        # 重新查 → 切回正确页 → 刷新
+        self.load_records()
 
     def _edit_record(self, record):
         dlg = QDialog(self)
@@ -1740,20 +2082,53 @@ class RecordDialog(QDialog):
             tbl.setItem(i, 4, QTableWidgetItem(str(r["quantity"])))
             tbl.setItem(i, 5, QTableWidgetItem(f"¥{r['price']:.2f}"))
             tbl.setItem(i, 6, QTableWidgetItem(f"¥{r['quantity'] * r['price']:.2f}"))
-            tbl.setItem(i, 7, QTableWidgetItem(r.get("customer_name") or "—"))
-            tbl.setItem(i, 8, QTableWidgetItem(r.get("customer_address") or "—"))
-            tbl.setItem(i, 9, QTableWidgetItem(r.get("customer_phone") or "—"))
+            # 客户姓名/住址/电话:内容被列宽省略时,鼠标悬停看完整内容
+            cust_name = r.get("customer_name") or "—"
+            cust_addr = r.get("customer_address") or "—"
+            cust_phone = r.get("customer_phone") or "—"
+            self._set_cell(tbl, i, 7, cust_name, tooltip=cust_name)
+            self._set_cell(tbl, i, 8, cust_addr, tooltip=cust_addr)
+            self._set_cell(tbl, i, 9, cust_phone, tooltip=cust_phone)
             tbl.setItem(i, 10, QTableWidgetItem(r.get("payment_status") or "—"))
             paid = r.get("paid_amount")
             tbl.setItem(i, 11, QTableWidgetItem(f"¥{paid:.2f}" if paid else "—"))
+
+            # 操作列(仅管理员):修改 + 删除
             if self.is_admin:
                 op_w = QWidget()
+                # 覆盖全局 QSS padding,并用小字号:让 38px 宽按钮也能装下"修改/删除"两字不裁剪
+                op_w.setStyleSheet(
+                    "QPushButton { padding: 1px 3px; font-size: 12px; }"
+                    "QPushButton:hover { padding: 1px 3px; font-size: 12px; }"
+                    "QPushButton:pressed { padding: 1px 3px; font-size: 12px; }"
+                )
                 op_layout = QHBoxLayout(op_w)
-                op_layout.setContentsMargins(2,2,2,2)
+                op_layout.setContentsMargins(1, 1, 1, 1)
+                op_layout.setSpacing(2)
+
                 edit_btn = QPushButton("修改")
-                edit_btn.setFixedSize(48, 26)
+                edit_btn.setFixedSize(38, 22)
                 edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 edit_btn.clicked.connect(lambda _, rec=r: self._edit_record(rec))
                 op_layout.addWidget(edit_btn)
+
+                del_btn = QPushButton("删除")
+                del_btn.setFixedSize(38, 22)
+                del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                del_btn.setStyleSheet(
+                    "QPushButton { color: #dc2626; font-size: 12px; }"
+                    "QPushButton:hover { border-color: #dc2626; color: #dc2626; font-size: 12px; }"
+                )
+                del_btn.clicked.connect(lambda _, rec=r: self._delete_record(rec))
+                op_layout.addWidget(del_btn)
                 tbl.setCellWidget(i, 12, op_w)
         self._update_print_export_buttons()
+
+    def _set_cell(self, tbl, row, col, text, tooltip=None):
+        """统一的 cell 设置:居中 + 可选 tooltip(供长字段悬停看完整内容)。"""
+        item = QTableWidgetItem(text)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if tooltip and tooltip != "—":
+            item.setToolTip(tooltip)
+        tbl.setItem(row, col, item)
+        return item

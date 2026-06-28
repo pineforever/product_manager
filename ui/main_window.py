@@ -43,9 +43,10 @@ class MainWindow(QMainWindow):
             refresh_act.triggered.connect(self.refresh_all)
             toolbar.addAction(refresh_act)
 
-            query_act = QAction("查询记录", self)
-            query_act.triggered.connect(self.open_transaction_query)
-            toolbar.addAction(query_act)
+        # 查询记录:所有角色都可用(全局流水查询 + 表格打印 + 导出)
+        query_act = QAction("查询记录", self)
+        query_act.triggered.connect(self.open_transaction_query)
+        toolbar.addAction(query_act)
 
         logout_act = QAction("退出登录", self)
         logout_act.triggered.connect(self.logout)
