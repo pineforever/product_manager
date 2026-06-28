@@ -934,7 +934,9 @@ class SellMultipleDialog(QDialog):
         # body padding 控视觉留白(不能用 painter translate 控,QPainter 走设备像素)。
         css = (
             "<style>"
-            "  body { font-family: 'Microsoft YaHei'; font-size: 5pt; margin: 0; padding: 5mm 7mm; }"
+            # body 水平 padding 从 7mm 缩到 4mm:小票纸(58/80mm)上 7mm 太宽,
+            # 长地址在右边界被裁;4mm 留点边距,同时给 footer margin-left 留出可见的右移空间。
+            "  body { font-family: 'Microsoft YaHei'; font-size: 5pt; margin: 0; padding: 4mm 4mm; }"
             # 顶部:logo 在左、退货说明在右,排成一行(table 布局,QTextDocument 对 inline-block 支持不稳)
             "  .header-row { width: 100%; border-collapse: collapse; margin: 0 0 6pt 0; }"
             # logo 左 padding 8em(左移 8 个空格),右 padding 20pt 拉开与政策的间隔
@@ -953,9 +955,8 @@ class SellMultipleDialog(QDialog):
             "  .info-row { margin: 1pt 0; text-align: left; }"
             # 商品表:98% 宽,水平居中(用 HTML align="center",QTextDocument 不认 margin:auto 居中表)
             "  .main-table { width: 98%; border-collapse: collapse; table-layout: fixed; margin: 2pt 0 3pt 0; }"
-            # 页脚:靠左对齐(margin-left:0),窄纸(58/80mm 小票)上不要再加左缩进,
-            # 否则内容会被右边界裁切
-            "  .footer { font-size: 6pt; margin: 1pt 0; text-align: left; }"
+            # 注:页脚三行(电话/一店/二店)已不在 HTML 路径里(改用 Qt API 插入),
+            # 所以不再需要 .footer 类样式。
             "</style>"
         )
 
@@ -997,10 +998,11 @@ class SellMultipleDialog(QDialog):
         )
 
         footer_html = (
-            "<center><b>谢谢惠顾!</b></center>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>☎ 电话: 18697706599 / 13584206088</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖</p>"
-            "<p class='footer' style='font-size:6pt; margin:1pt 0; text-align:left;'>★ 二店: 河南省信阳市固始县五里村312国道边</p>"
+            # 占位符 —— 谢谢惠顾 + 底部电话/地址三行,都不再用 HTML 路径,
+            # 在 _render_html 里全部用 QTextBlockFormat + cursor.insertText 原生 API 插入。
+            # 原因:QTextDocument 的 HTML 解析器对 ☎(U+260E)处理不稳,
+            # 电话行只打出"电话"两个字,图标和号码全没;原生 API 绕过这个问题。
+            "[[THANKS_PLACEHOLDER]]"
         )
 
         # 整体:顶部三块 → 横线 → 双栏信息 → 横线 → 表格 → 谢谢惠顾 → 横线 → 页脚
@@ -1050,7 +1052,45 @@ class SellMultipleDialog(QDialog):
         # 3) 重置 cursor 到文档末尾,再插页脚(避免 cell cursor 位置错乱)
         cursor = QTextCursor(doc)
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml(tail_html)
+
+        # 3.5) 谢谢惠顾 + 底部 footer:用 Qt 原生 API 逐段插入,完全绕开 HTML/CSS 解析。
+        #      之前 footer 三行走 insertHtml + ☎ 字符,QTextDocument 的 HTML 解析器
+        #      对 ☎(U+260E)处理不稳——电话行只打出"电话"两个字,图标和号码消失。
+        #      改成 cursor.insertBlock + cursor.insertText,和"谢谢惠顾"、商品表
+        #      cell 同一套机制,绝对稳。
+        if "[[THANKS_PLACEHOLDER]]" in tail_html:
+            pre_html, _, _ = tail_html.partition("[[THANKS_PLACEHOLDER]]")
+            cursor.insertHtml(pre_html)
+
+            # ① 谢谢惠顾:居中 + 8pt 加粗
+            bf_thanks = QTextBlockFormat()
+            bf_thanks.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            cf_thanks = QTextCharFormat()
+            cf_thanks.setFont(QFont("Microsoft YaHei", 8, QFont.Weight.Bold))
+            cursor.insertBlock(bf_thanks)
+            cursor.insertText("谢谢惠顾!", cf_thanks)
+
+            # ② 强制结束 centered block,否则下面 footer block 会被合并进来
+            cursor.insertBlock(QTextBlockFormat())
+
+            # ③ footer 三行:逐行用 Qt API 插入。
+            #    block 左 margin 33pt ≈ 11.6mm,推图标(☎/★)进可打印区。
+            #    font 6pt 微软雅黑。
+            footer_lines = [
+                "☎ 电话: 18697706599 / 13584206088",
+                "★ 一店: 河南省信阳市潢川县106国道与312国道交叉口往东500米路北利家福瓷砖",
+                "★ 二店: 河南省信阳市固始县五里村312国道边",
+            ]
+            bf_footer = QTextBlockFormat()
+            bf_footer.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            bf_footer.setLeftMargin(33)   # ≈ 4em(8pt × 4)≈ 11.6mm,把 ☎/★ 推进可打印区
+            cf_footer = QTextCharFormat()
+            cf_footer.setFont(QFont("Microsoft YaHei", 6))
+            for line in footer_lines:
+                cursor.insertBlock(bf_footer)
+                cursor.insertText(line, cf_footer)
+        else:
+            cursor.insertHtml(tail_html)
 
         painter = QPainter()
         if not painter.begin(printer):
