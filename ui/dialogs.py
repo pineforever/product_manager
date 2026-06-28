@@ -12,6 +12,8 @@ from PyQt6.QtGui import QPixmap, QPainter, QFont, QPageSize, QPageLayout, QTextD
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
 from ui.style import primary_button
+from models.database import get_products_by_category, get_all_products
+from ui.categories import CATEGORIES
 
 
 # ============================================================
@@ -347,15 +349,25 @@ class TransDialog(QDialog):
         self.paid_spin.setVisible(is_partial)
 
     def get_data(self):
-        payment_map = {"付全款": "付全款", "未付款": "未付款", "部分付款": "部分付款"}
+        payment = self.pay_combo.currentText() if hasattr(self, 'pay_combo') else "付全款"
+        qty = self.qty_spin.value()
+        price = self.product["price"]
+        total = qty * price
+        # 付款金额按状态自动决定:付全款=总额,未付款=0,部分付款=用户实际输入
+        if payment == "付全款":
+            paid = total
+        elif payment == "未付款":
+            paid = 0
+        else:
+            paid = self.paid_spin.value() if hasattr(self, 'paid_spin') else 0
         return {
-            "quantity": self.qty_spin.value(),
-            "price": self.product["price"],
+            "quantity": qty,
+            "price": price,
             "customer_name": self.cname_input.text().strip() if hasattr(self, 'cname_input') else "",
             "customer_address": self.caddr_input.text().strip() if hasattr(self, 'caddr_input') else "",
             "customer_phone": self.cphone_input.text().strip() if hasattr(self, 'cphone_input') else "",
-            "payment_status": self.pay_combo.currentText() if hasattr(self, 'pay_combo') else "付全款",
-            "paid_amount": self.paid_spin.value() if hasattr(self, 'paid_spin') else 0,
+            "payment_status": payment,
+            "paid_amount": paid,
             "sale_no": self.sale_no,
         }
 
@@ -573,14 +585,27 @@ class TransDialog(QDialog):
         painter.end()
 
 class SellMultipleDialog(QDialog):
-    def __init__(self, products, is_admin, current_user, trans_type="sell"):
+    """批量 / 单品 销货/进货 弹窗。
+
+    单品模式:传 product=dict(某一行的商品字典)
+    批量模式:传 default_category=某分类字符串;弹窗顶部有分类下拉,切换会重新加载商品列表
+    """
+    def __init__(self, is_admin, current_user, trans_type="sell",
+                 *, product=None, default_category=None):
         super().__init__()
-        self.products = products          # list (batch) or dict (single)
         self.is_admin = is_admin
         self.current_user = current_user
         self.trans_type = trans_type
-        self.is_single = isinstance(products, dict)
+        self.is_single = product is not None
+        # 单品模式:self.products 是字典;批量模式:self.products 是当前分类的商品列表
+        self.products = product if self.is_single else []
+        self.default_category = default_category or (CATEGORIES[0] if CATEGORIES else "")
         self.selected = []
+        # 跨分类购物车:product_id -> qty(切分类时保留,合并打印到一张小票)
+        if not self.is_single:
+            self.cart = {}
+            # 一次性加载全商品字典,用于从 cart 反查 product 详情(库存/单价)
+            self._all_products_dict = {p["id"]: p for p in get_all_products()}
         self.init_ui()
 
     def init_ui(self):
@@ -629,8 +654,26 @@ class SellMultipleDialog(QDialog):
             layout.addWidget(self.total_lbl)
         else:
             # ---------- Batch mode ----------
-            summary_txt = f"已选 {len(self.products)} 种商品"
-            layout.addWidget(QLabel(summary_txt))
+            # 分类下拉框:决定表格里展示哪个分类的商品。
+            # 切换分类会清空数量并重新加载表格行。
+            cat_row = QHBoxLayout()
+            cat_row.setSpacing(8)
+            cat_row.addWidget(QLabel("商品类型:"))
+            self.cat_combo = QComboBox()
+            self.cat_combo.addItems(CATEGORIES)
+            # 默认分类(由调用方从当前 Tab 传过来)
+            if self.default_category in CATEGORIES:
+                self.cat_combo.setCurrentText(self.default_category)
+            self.cat_combo.setFixedHeight(30)
+            self.cat_combo.setMinimumWidth(180)
+            self.cat_combo.currentIndexChanged.connect(self._on_category_changed)
+            cat_row.addWidget(self.cat_combo)
+            cat_row.addStretch()
+            layout.addLayout(cat_row)
+
+            self.cat_count_label = QLabel("")
+            self.cat_count_label.setStyleSheet("color:#6b7280; font-size:12px;")
+            cat_row.addWidget(self.cat_count_label)
 
             # 模糊搜索:按名称/型号 过滤行(setRowHidden 不动 cell widget,数量不丢)
             self.search_input = QLineEdit()
@@ -654,31 +697,14 @@ class SellMultipleDialog(QDialog):
             header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
             header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
             header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-            self.table.setRowCount(len(self.products))
-            for i, p in enumerate(self.products):
-                self.table.setItem(i, 0, QTableWidgetItem(p["name"]))
-                self.table.item(i, 0).setFlags(self.table.item(i, 0).flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.table.setItem(i, 1, QTableWidgetItem(p.get("model", "—")))
-                self.table.item(i, 1).setFlags(self.table.item(i, 1).flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.table.setItem(i, 2, QTableWidgetItem(f"¥{p['price']:.2f}"))
-                self.table.item(i, 2).setFlags(self.table.item(i, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
-                stock = p.get("stock", "")
-                self.table.setItem(i, 3, QTableWidgetItem(str(stock) if stock != "" else "—"))
-                self.table.item(i, 3).setFlags(self.table.item(i, 3).flags() & ~Qt.ItemFlag.ItemIsEditable)
-                spin = QSpinBox()
-                spin.setRange(0, 999999)
-                spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-                self.table.setCellWidget(i, 4, spin)
             layout.addWidget(self.table)
 
             self.summary = QLabel("已选 0 种，总数量 0，总金额 ¥0.00")
             self.summary.setStyleSheet("font-size:13px; font-weight:600; padding:6px 10px; background:#f8fafc; border-radius:4px; color:#1f2937;")
             layout.addWidget(self.summary)
 
-            for i in range(len(self.products)):
-                spin = self.table.cellWidget(i, 4)
-                if spin:
-                    spin.valueChanged.connect(self._update_summary)
+            # 首次加载默认分类的商品
+            self._load_batch_rows(self.cat_combo.currentText())
 
         # ---------- Payment / Sale No (sell only) ----------
         if self.trans_type == "sell":
@@ -753,20 +779,100 @@ class SellMultipleDialog(QDialog):
             total = qty * price
             self.total_lbl.setText(f"总金额: ¥{total:,.2f}")
         else:
-            total_qty = 0
+            # 批量模式:从跨分类 cart 汇总(切分类后,其他分类的 qty 不丢)
+            self._sync_cart_from_table()
+            total_qty = sum(self.cart.values())
             total_amount = 0.0
-            for i, p in enumerate(self.products):
+            for pid, qty in self.cart.items():
+                p = self._product_by_id(pid)
+                if p:
+                    total_amount += qty * p["price"]
+            self.summary.setText(
+                f"已选 {len(self.cart)} 种，总数量 {total_qty}，总金额 ¥{total_amount:,.2f}"
+            )
+
+    def _sync_cart_from_table(self):
+        """把当前可见表格的 qty 同步到 cart(切分类前调用,保证不丢)。"""
+        if self.is_single or not hasattr(self, "table"):
+            return
+        for i, p in enumerate(self.products):
+            spin = self.table.cellWidget(i, 4)
+            if spin is None:
+                continue
+            qty = spin.value()
+            if qty > 0:
+                self.cart[p["id"]] = qty
+            else:
+                self.cart.pop(p["id"], None)
+
+    def _on_spin_changed(self, pid):
+        """单个 spin 变化时,同步 cart 中对应 pid 的 qty,并刷新汇总。"""
+        if self.is_single:
+            return
+        for i, p in enumerate(self.products):
+            if p["id"] == pid:
                 spin = self.table.cellWidget(i, 4)
                 if spin:
                     qty = spin.value()
                     if qty > 0:
-                        total_qty += qty
-                        total_amount += qty * p["price"]
-            count = sum(
-                1 for i in range(self.table.rowCount())
-                if self.table.cellWidget(i, 4) and self.table.cellWidget(i, 4).value() > 0
-            )
-            self.summary.setText(f"已选 {count} 种，总数量 {total_qty}，总金额 ¥{total_amount:,.2f}")
+                        self.cart[pid] = qty
+                    else:
+                        self.cart.pop(pid, None)
+                break
+        self._update_summary()
+
+    def _product_by_id(self, pid):
+        """按 id 查 product:优先当前可见 products,再退到全商品字典。"""
+        for p in self.products:
+            if p["id"] == pid:
+                return p
+        return self._all_products_dict.get(pid)
+
+    def _on_category_changed(self, idx):
+        """分类下拉切换时:重新加载该分类下的商品,清空销售数量 spin。"""
+        cat = self.cat_combo.currentText()
+        self._load_batch_rows(cat)
+
+    def _load_batch_rows(self, category):
+        """按 category 取商品,重建表格行。
+        切分类前先同步当前表格 qty 到 cart(避免切走就丢);新分类加载后从 cart 恢复。
+        """
+        # 1) 把当前可见表格的 qty 同步进 cart(切分类前先备份)
+        self._sync_cart_from_table()
+
+        # 2) 加载新分类商品
+        self.products = get_products_by_category(category)
+        # 同步进全商品字典(以备 cart 中存在其他分类的 id 查不到)
+        for p in self.products:
+            self._all_products_dict[p["id"]] = p
+
+        # 3) 重建表格行
+        self.table.setRowCount(len(self.products))
+        for i, p in enumerate(self.products):
+            self.table.setItem(i, 0, QTableWidgetItem(p["name"]))
+            self.table.item(i, 0).setFlags(self.table.item(i, 0).flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(i, 1, QTableWidgetItem(p.get("model", "—")))
+            self.table.item(i, 1).setFlags(self.table.item(i, 1).flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(i, 2, QTableWidgetItem(f"¥{p['price']:.2f}"))
+            self.table.item(i, 2).setFlags(self.table.item(i, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
+            stock = p.get("stock", "")
+            self.table.setItem(i, 3, QTableWidgetItem(str(stock) if stock != "" else "—"))
+            self.table.item(i, 3).setFlags(self.table.item(i, 3).flags() & ~Qt.ItemFlag.ItemIsEditable)
+            spin = QSpinBox()
+            spin.setRange(0, 999999)
+            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            # 用 pid 闭包锁定本次回调,避免 i 越界
+            spin.valueChanged.connect(lambda _v, pid=p["id"]: self._on_spin_changed(pid))
+            self.table.setCellWidget(i, 4, spin)
+            # 4) 若 cart 已有该 pid 的 qty,恢复显示(切回来不丢)
+            if p["id"] in self.cart:
+                spin.setValue(self.cart[p["id"]])
+        # 5) 刷新汇总(从 cart 计算,跨分类累加)
+        self._update_summary()
+        if hasattr(self, "cat_count_label"):
+            self.cat_count_label.setText(f"共 {len(self.products)} 种商品")
+        # 应用当前搜索关键字(切换后搜索条件保留)
+        self._filter_batch_rows(self.search_input.text() if hasattr(self, "search_input") else "")
 
     def _filter_batch_rows(self, text):
         """按名称/型号子串匹配,隐藏不匹配的行。
@@ -803,16 +909,21 @@ class SellMultipleDialog(QDialog):
                 return
             self.selected = [{"product": p, "quantity": qty, "price": self.price_spin.value()}]
         else:
+            # 先把当前可见表格的 qty 同步进 cart(取最后一段)
+            self._sync_cart_from_table()
+            # 从 cart 构建 selected(跨分类合并)
             self.selected = []
-            for i, p in enumerate(self.products):
-                spin = self.table.cellWidget(i, 4)
-                qty = spin.value() if spin else 0
-                if qty > 0:
-                    if self.trans_type == "sell" and p["stock"] < qty:
-                        QMessageBox.warning(self, "库存不足", f"「{p['name']}」库存仅剩{p['stock']}")
-                        self.selected = []
-                        return
-                    self.selected.append({"product": p, "quantity": qty})
+            for pid, qty in self.cart.items():
+                if qty <= 0:
+                    continue
+                p = self._product_by_id(pid)
+                if p is None:
+                    continue
+                if self.trans_type == "sell" and p["stock"] < qty:
+                    QMessageBox.warning(self, "库存不足", f"「{p['name']}」库存仅剩{p['stock']}")
+                    self.selected = []
+                    return
+                self.selected.append({"product": p, "quantity": qty})
             if not self.selected:
                 QMessageBox.warning(self, "提示", "请至少选择一种商品")
                 return
@@ -826,12 +937,22 @@ class SellMultipleDialog(QDialog):
 
     def get_customer(self):
         if self.trans_type == "sell":
+            # 按选中商品计算总额(跨分类合并)
+            total = sum(item["quantity"] * item["product"]["price"] for item in self.selected)
+            payment = self.pay_combo.currentText()
+            # 付款金额按状态自动决定:付全款=总额,未付款=0,部分付款=用户实际输入
+            if payment == "付全款":
+                paid = total
+            elif payment == "未付款":
+                paid = 0
+            else:
+                paid = self.paid_spin.value()
             return {
                 "name": self.cname_input.text().strip(),
                 "phone": self.cphone_input.text().strip(),
                 "address": self.caddr_input.text().strip(),
-                "payment_status": self.pay_combo.currentText(),
-                "paid_amount": self.paid_spin.value(),
+                "payment_status": payment,
+                "paid_amount": paid,
                 "sale_no": self.sale_no,
             }
         else:
@@ -1533,6 +1654,16 @@ class RecordDialog(QDialog):
         qty_lbl.setRange(1, 999999)
         qty_lbl.setValue(record["quantity"])
         qty_lbl.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+
+        # 付款方式改变时,自动同步付款金额(总额 = 当前数量 × 单价)
+        unit_price = record.get("price") or 0
+        def _on_pay_changed(text):
+            if text == "付全款":
+                paid_spin.setValue(qty_lbl.value() * unit_price)
+            elif text == "未付款":
+                paid_spin.setValue(0)
+            # 部分付款:保留用户已输入的值,不强制改动
+        pay_combo.currentTextChanged.connect(_on_pay_changed)
 
         layout.addLayout(g)
         layout.addStretch()

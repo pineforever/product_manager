@@ -114,6 +114,17 @@ def get_products_by_category(category):
     conn.close()
     return [dict(r) for r in rows]
 
+
+def get_all_products():
+    """取全部商品(不限分类),按分类→ID 倒序排。供搜索跨分类用。"""
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT id,category,name,model,stock,sold,price,cost,location,supplier,supplier_phone,image_path,remark
+        FROM products ORDER BY category, id DESC
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 def record_transaction(pid, pname, pmodel, typ, qty, price, operator,
                        customer_name="", customer_address="", customer_phone="",
                        payment_status="", paid_amount=0, sale_no=""):

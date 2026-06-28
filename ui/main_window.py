@@ -6,9 +6,8 @@ from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QAction, QGuiApplication
 
 from ui.product_table import ProductTable
+from ui.categories import CATEGORIES
 from ui.query_window import TransactionQueryWindow
-
-CATEGORIES = ["瓦片类", "瓦配件类", "地板砖类", "外墙砖类", "下水绩下水配件类", "地板砖辅料类"]
 
 
 class MainWindow(QMainWindow):

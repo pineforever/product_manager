@@ -11,7 +11,8 @@ from PyQt6.QtCore import pyqtSlot
 
 from ui.dialogs import ProductDialog, TransDialog, RecordDialog, SellMultipleDialog
 from ui.style import primary_button
-from models.database import get_products_by_category, delete_product, record_transaction
+from ui.categories import CATEGORIES
+from models.database import get_products_by_category, get_all_products, delete_product, record_transaction
 
 
 class ProductTable(QWidget):
@@ -141,8 +142,9 @@ class ProductTable(QWidget):
         self.table.horizontalHeader().setStretchLastSection(False)
 
     def load_data(self):
-        # 只取数 + 渲染两段;过滤在 _render_table 里做
-        self._all_products = get_products_by_category(self.category)
+        # 取全量商品,过滤(分类 + 关键字)在 _filter_products 里做。
+        # 这样搜索框可以跨分类搜;无关键字时按当前 Tab 分类过滤。
+        self._all_products = get_all_products()
         self.current_page = 0
         self._render_table()
 
@@ -153,19 +155,25 @@ class ProductTable(QWidget):
         self._render_table()
 
     def _filter_products(self):
-        """按搜索框关键字过滤(名称/型号/备注 包含匹配,大小写不敏感)。"""
+        """过滤逻辑:
+        - 无关键字:只显示当前 Tab 分类(self.category)
+        - 有关键字:跨分类搜(全库匹配名称/型号/备注)
+        """
         kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        if not kw:
-            return self._all_products
         result = []
         for p in self._all_products:
-            haystacks = (
-                (p.get("name") or "").lower(),
-                (p.get("model") or "").lower(),
-                (p.get("remark") or "").lower(),
-            )
-            if any(kw in h for h in haystacks):
-                result.append(p)
+            # 无关键字时按当前分类过滤;有关键字时跨分类搜
+            if not kw and p.get("category") != self.category:
+                continue
+            if kw:
+                haystacks = (
+                    (p.get("name") or "").lower(),
+                    (p.get("model") or "").lower(),
+                    (p.get("remark") or "").lower(),
+                )
+                if not any(kw in h for h in haystacks):
+                    continue
+            result.append(p)
         return result
 
     def _render_table(self):
@@ -429,7 +437,7 @@ class ProductTable(QWidget):
         if trans_type == "sell" and product["stock"] <= 0:
             QMessageBox.information(self, "提示", "库存为0，无法销货")
             return
-        dlg = SellMultipleDialog(product, self.is_admin, self.current_user, trans_type)
+        dlg = SellMultipleDialog(self.is_admin, self.current_user, trans_type, product=product)
         if dlg.exec():
             selected = dlg.get_selected()
             customer = dlg.get_customer()
@@ -465,11 +473,10 @@ class ProductTable(QWidget):
         self.load_data()
 
     def sell_multiple(self):
-        products = get_products_by_category(self.category)
-        if not products:
-            QMessageBox.information(self, "提示", "当前分类没有商品")
-            return
-        dlg = SellMultipleDialog(products, self.is_admin, self.current_user, "sell")
+        # 把当前 Tab 的分类传给 SellMultipleDialog 作为默认分类,
+        # 弹窗内部允许用户切换分类。
+        dlg = SellMultipleDialog(self.is_admin, self.current_user, "sell",
+                                  default_category=self.category)
         if dlg.exec():
             selected = dlg.get_selected()
             customer = dlg.get_customer()
